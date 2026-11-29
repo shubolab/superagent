@@ -37,6 +37,7 @@ type Options struct {
 
 type Client struct {
 	endpoint        string
+	countEndpoint   string
 	key             string
 	tokens          uint64
 	http            *http.Client
@@ -75,7 +76,10 @@ func New(endpoint, key string, options Options) (*Client, error) {
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return &Client{endpoint: u.String(), key: key, tokens: options.MaxOutputTokens, http: client, profiles: maps.Clone(options.InputProfiles), authentication: options.Authentication, discardThinking: options.DiscardThinking}, nil
+	createEndpoint := u.String()
+	u.Path += "/count_tokens"
+	return &Client{endpoint: createEndpoint, countEndpoint: u.String(), key: key, tokens: options.MaxOutputTokens, http: client,
+		profiles: maps.Clone(options.InputProfiles), authentication: options.Authentication, discardThinking: options.DiscardThinking}, nil
 }
 
 func (c *Client) Generate(ctx context.Context, modelID string, req contract.ModelRequest) (contract.ModelStream, error) {
@@ -94,19 +98,7 @@ func (c *Client) Generate(ctx context.Context, modelID string, req contract.Mode
 			return nil, err
 		}
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, errRequest
-	}
-	request.Header.Set("accept", "text/event-stream")
-	request.Header.Set("content-type", "application/json")
-	if c.authentication == AuthBearer {
-		request.Header.Set("authorization", "Bearer "+c.key)
-	} else {
-		request.Header.Set("x-api-key", c.key)
-	}
-	request.Header.Set("anthropic-version", apiVersion)
-	response, err := c.http.Do(request)
+	response, err := c.post(ctx, c.endpoint, "text/event-stream", body)
 	if err != nil {
 		return nil, errRequest
 	}
@@ -115,8 +107,16 @@ func (c *Client) Generate(ctx context.Context, modelID string, req contract.Mode
 		switch response.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return nil, contract.ErrModelAuthFailed
+		case http.StatusPaymentRequired:
+			return nil, contract.ErrModelPaymentRequired
 		case http.StatusNotFound:
 			return nil, contract.ErrModelNotFound
+		case http.StatusRequestEntityTooLarge:
+			return nil, contract.ErrModelInputLimit
+		case http.StatusTooManyRequests:
+			return nil, contract.ErrModelRateLimited
+		case 529:
+			return nil, contract.ErrModelOverloaded
 		default:
 			return nil, fmt.Errorf("%w: HTTP %d", errRequest, response.StatusCode)
 		}
@@ -126,7 +126,27 @@ func (c *Client) Generate(ctx context.Context, modelID string, req contract.Mode
 		_ = response.Body.Close()
 		return nil, contract.ErrModelResponseProtocol
 	}
-	return newStream(response.Body, req, c.discardThinking), nil
+	s := newStream(response.Body, req, c.discardThinking)
+	if !c.discardThinking {
+		s.binding = c.continuationBinding(req.RunID, body)
+	}
+	return s, nil
+}
+
+func (c *Client) post(ctx context.Context, url, accept string, body []byte) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("accept", accept)
+	request.Header.Set("content-type", "application/json")
+	if c.authentication == AuthBearer {
+		request.Header.Set("authorization", "Bearer "+c.key)
+	} else {
+		request.Header.Set("x-api-key", c.key)
+	}
+	request.Header.Set("anthropic-version", apiVersion)
+	return c.http.Do(request)
 }
 
 func (c *Client) Close(context.Context) error {
@@ -136,8 +156,8 @@ func (c *Client) Close(context.Context) error {
 
 type messageRequest struct {
 	Model     string    `json:"model"`
-	MaxTokens uint64    `json:"max_tokens"`
-	Stream    bool      `json:"stream"`
+	MaxTokens uint64    `json:"max_tokens,omitempty"`
+	Stream    bool      `json:"stream,omitempty"`
 	System    string    `json:"system,omitempty"`
 	Messages  []message `json:"messages"`
 	Tools     []tool    `json:"tools,omitempty"`
@@ -150,8 +170,9 @@ type message struct {
 
 type block struct {
 	Type      string          `json:"type"`
-	Thinking  string          `json:"thinking,omitempty"`
+	Thinking  *string         `json:"thinking,omitempty"`
 	Signature string          `json:"signature,omitempty"`
+	Data      string          `json:"data,omitempty"`
 	Text      string          `json:"text,omitempty"`
 	ID        string          `json:"id,omitempty"`
 	Name      string          `json:"name,omitempty"`
@@ -167,10 +188,16 @@ type tool struct {
 	InputSchema json.RawMessage `json:"input_schema"`
 }
 
-func requestBody(model string, tokens uint64, req contract.ModelRequest) ([]byte, error) {
+func (c *Client) requestBody(model string, tokens uint64, req contract.ModelRequest) ([]byte, error) {
 	protocol := contract.ErrModelResponseProtocol
 	callIDs := make(map[string]bool)
 	body := messageRequest{Model: model, MaxTokens: tokens, Stream: true, System: req.Instruction, Messages: []message{}}
+	for _, m := range req.Tools {
+		if !providerName(string(m.Ref)) || !contract.JSONObject(m.InputSchema) {
+			return nil, protocol
+		}
+		body.Tools = append(body.Tools, tool{Name: string(m.Ref), Description: m.Description, InputSchema: m.InputSchema})
+	}
 	if opts := req.Context; opts != nil && len(opts.Summary) > 0 {
 		summary, err := json.Marshal(opts.Summary)
 		if err != nil {
@@ -186,9 +213,15 @@ func requestBody(model string, tokens uint64, req contract.ModelRequest) ([]byte
 			body.Messages = append(body.Messages, message{Role: "user", Content: []block{{Type: "text", Text: m.User.Text}}})
 		case m.Assistant != nil && m.User == nil && m.Tool == nil:
 			assistant := message{Role: "assistant"}
-			if m.Assistant.Text != "" {
-				assistant.Content = append(assistant.Content, block{Type: "text", Text: m.Assistant.Text})
+			continuation := m.Assistant.Continuation
+			if continuation != nil {
+				prefix, err := json.Marshal(body)
+				if err != nil || c.discardThinking || continuation.RunID != req.RunID ||
+					continuation.Binding != c.continuationBinding(req.RunID, prefix) {
+					return nil, contract.ErrModelContinuationChanged
+				}
 			}
+			var calls []block
 			results := message{Role: "user"}
 			for _, call := range m.Assistant.ToolCalls {
 				i++
@@ -201,10 +234,25 @@ func requestBody(model string, tokens uint64, req contract.ModelRequest) ([]byte
 					return nil, protocol
 				}
 				id := historyID(call.CallID, i, callIDs)
-				assistant.Content = append(assistant.Content, block{Type: "tool_use", ID: id, Name: string(call.Tool), Input: call.Arguments})
+				if continuation != nil && id != originalID(call.CallID) {
+					return nil, contract.ErrModelContinuationChanged
+				}
+				calls = append(calls, block{Type: "tool_use", ID: id, Name: string(call.Tool), Input: call.Arguments})
 				receipt := pair.Tool.Result
 				content, failed := receiptContent(receipt)
 				results.Content = append(results.Content, block{Type: "tool_result", ToolUseID: id, Content: content, IsError: failed})
+			}
+			if continuation != nil {
+				var err error
+				assistant.Content, err = replayBlocks(continuation.Data, m.Assistant.Text, calls)
+				if err != nil {
+					return nil, err
+				}
+			} else {
+				if m.Assistant.Text != "" {
+					assistant.Content = append(assistant.Content, block{Type: "text", Text: m.Assistant.Text})
+				}
+				assistant.Content = append(assistant.Content, calls...)
 			}
 			if len(assistant.Content) != 0 {
 				body.Messages = append(body.Messages, assistant)
@@ -218,12 +266,6 @@ func requestBody(model string, tokens uint64, req contract.ModelRequest) ([]byte
 	}
 	if len(body.Messages) != 0 && body.Messages[len(body.Messages)-1].Role != "user" {
 		return nil, protocol
-	}
-	for _, m := range req.Tools {
-		if !providerName(string(m.Ref)) || !contract.JSONObject(m.InputSchema) {
-			return nil, protocol
-		}
-		body.Tools = append(body.Tools, tool{Name: string(m.Ref), Description: m.Description, InputSchema: m.InputSchema})
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -245,13 +287,18 @@ func providerName(s string) bool {
 	return true
 }
 
-func historyID(id contract.CallID, ordinal int, used map[string]bool) string {
+func originalID(id contract.CallID) string {
 	wire := string(id)
 	if suffix, ok := strings.CutPrefix(wire, "anthropic:"); ok {
 		if _, original, found := strings.Cut(suffix, ":"); found {
 			wire = original
 		}
 	}
+	return wire
+}
+
+func historyID(id contract.CallID, ordinal int, used map[string]bool) string {
+	wire := originalID(id)
 	if !providerName(wire) || used[wire] {
 		wire = fmt.Sprintf("toolu_history_%d", ordinal)
 		for used[wire] {

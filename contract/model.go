@@ -14,6 +14,7 @@ type (
 	ModelEvent        = legacy.ModelEvent
 	ModelFinishReason = legacy.ModelFinishReason
 	ModelReply        = legacy.ModelReply
+	ModelContinuation = legacy.ModelContinuation
 )
 
 const (
@@ -24,9 +25,16 @@ const (
 )
 
 var (
-	ErrModelAuthFailed        = legacy.ErrModelAuthFailed
-	ErrModelNotFound          = legacy.ErrModelNotFound
-	ErrModelResponseTruncated = legacy.ErrModelResponseTruncated
-	ErrModelResponseProtocol  = legacy.ErrModelResponseProtocol
-	ErrModelOutputLimit       = legacy.ErrModelOutputLimit
+	ErrModelAuthFailed          = legacy.ErrModelAuthFailed
+	ErrModelPaymentRequired     = legacy.ErrModelPaymentRequired
+	ErrModelRateLimited         = legacy.ErrModelRateLimited
+	ErrModelOverloaded          = legacy.ErrModelOverloaded
+	ErrModelRefused             = legacy.ErrModelRefused
+	ErrModelPaused              = legacy.ErrModelPaused
+	ErrModelContinuationChanged = legacy.ErrModelContinuationChanged
+	ErrModelInputLimit          = legacy.ErrModelInputLimit
+	ErrModelNotFound            = legacy.ErrModelNotFound
+	ErrModelResponseTruncated   = legacy.ErrModelResponseTruncated
+	ErrModelResponseProtocol    = legacy.ErrModelResponseProtocol
+	ErrModelOutputLimit         = legacy.ErrModelOutputLimit
 )

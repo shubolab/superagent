@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,11 +32,29 @@ func TestSearchAcceptance(t *testing.T) {
 		{"signal-exit", commandSignalExit},
 		{"model-binding", commandRecoveryModelBinding},
 		{"gateway-thinking", commandGatewayThinking},
+		{"native-thinking-recovery", commandNativeThinkingRecovery},
+		{"gateway-payment", commandGatewayPayment},
 		{"session-navigation", commandSessionNavigation},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, binary) })
 	}
+}
+
+func commandGatewayPayment(t *testing.T, binary string) {
+	s := newSearchCase(t, binary)
+	cli := s.start("", "")
+	cli.ready()
+	cli.send("hello\r")
+	s.wire.next("hello").reply <- wireReply{
+		status: http.StatusPaymentRequired,
+		prefix: "private provider payment diagnostic",
+	}
+	frame := cli.expect("[甲 · 运行失败]", "模型网关拒绝请求（HTTP 402，计费问题）")
+	rejectFrame(t, frame, "private provider payment diagnostic")
+	s.index("甲", 1, "")
+	s.wire.count("", 1)
+	cli.stop(false)
 }
 
 func commandSignalExit(t *testing.T, binary string) {

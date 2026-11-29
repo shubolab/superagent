@@ -222,6 +222,25 @@ func TestAnthropicHTTPIncompleteOrRejected(t *testing.T) {
 		{"authentication", func(w http.ResponseWriter) {
 			http.Error(w, "private provider message", http.StatusUnauthorized)
 		}, superagent.Failed, superagent.StopModelAuthFailed},
+		{"payment required", func(w http.ResponseWriter) {
+			http.Error(w, "private provider message", http.StatusPaymentRequired)
+		}, superagent.Failed, superagent.StopModelPaymentRequired},
+		{"rate limit", func(w http.ResponseWriter) {
+			http.Error(w, "private provider message", http.StatusTooManyRequests)
+		}, superagent.Failed, superagent.StopModelRateLimited},
+		{"overload during 200 response", func(w http.ResponseWriter) {
+			messageStart(w)
+			sse(w, "error", `,"error":{"type":"overloaded_error","message":"private provider message"}`)
+		}, superagent.Failed, superagent.StopModelOverloaded},
+		{"request size", func(w http.ResponseWriter) {
+			http.Error(w, "private provider message", http.StatusRequestEntityTooLarge)
+		}, superagent.Failed, superagent.StopModelInputLimit},
+		{"refusal after tool preview", func(w http.ResponseWriter) {
+			messageStart(w)
+			wireText(w, 0, "unconfirmed preview")
+			wireTool(w, `{"path":"docs/health.txt","query":"status"}`)
+			messageFinal(w, "refusal")
+		}, superagent.Failed, superagent.StopModelRefused},
 		{"missing model", func(w http.ResponseWriter) {
 			messageStart(w)
 			sse(w, "error", `,"error":{"type":"not_found_error","message":"private provider message"}`)

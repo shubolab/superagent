@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -77,6 +78,11 @@ func (s *state) stopLocked(outcome contract.RunOutcome, code contract.StopCode) 
 }
 
 func (s *state) finishLocked(outcome contract.RunOutcome, answer *contract.AssistantMessage, usage *contract.Usage, stop *contract.StopDetail) {
+	s.messages = withoutContinuations(s.messages)
+	if d := s.checkpoint; d != nil && d.data.Pending != nil && d.data.Pending.Continuation != nil {
+		d.data.Pending = copyValue(d.data.Pending)
+		d.data.Pending.Continuation = nil
+	}
 	result := contract.Result{
 		RunID: s.request.ID, Outcome: outcome, Answer: answer, Usage: copyValue(usage), Stop: stop,
 		Messages: s.messages,
@@ -92,6 +98,24 @@ func (s *state) finishLocked(outcome contract.RunOutcome, answer *contract.Assis
 	if len(s.request.Tools) == 0 {
 		s.publishFinishedLocked("")
 	}
+}
+
+func withoutContinuations(messages []contract.Message) []contract.Message {
+	var clean []contract.Message
+	for i, m := range messages {
+		if m.Assistant == nil || m.Assistant.Continuation == nil {
+			continue
+		}
+		if clean == nil {
+			clean = slices.Clone(messages)
+		}
+		clean[i].Assistant = copyValue(m.Assistant)
+		clean[i].Assistant.Continuation = nil
+	}
+	if clean == nil {
+		return messages
+	}
+	return clean
 }
 
 func (s *state) publishAnswerLocked(answer *contract.AssistantMessage) {

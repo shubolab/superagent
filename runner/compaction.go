@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -72,6 +73,19 @@ func (r *Runner) prepareCompaction(s *state, subject contract.SubjectID, req con
 		return checked
 	}
 	current := prepare(c.view)
+	if slices.ContainsFunc(req.Messages, func(m contract.Message) bool {
+		return m.Assistant != nil && m.Assistant.Continuation != nil
+	}) {
+		// A provider can bind its tool continuation to the exact prefix it saw.
+		if current.fits() {
+			return current, true
+		}
+		if errors.Is(current.err, contract.ErrModelContinuationChanged) {
+			s.failAdapter(current.err)
+			return checkedView{}, false
+		}
+		return r.stopForViews(s, current)
+	}
 	trigger, target := contextview.Thresholds(current.input.limit, policy)
 	if current.fits() && current.input.measurement.Tokens < trigger {
 		return current, true

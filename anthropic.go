@@ -12,7 +12,7 @@ func NewAnthropicMessagesAdapter(maxOutputTokens uint64) ModelAdapter {
 	return NewAnthropicMessagesAdapterWithOptions(AnthropicMessagesOptions{MaxOutputTokens: maxOutputTokens})
 }
 
-// AnthropicInputProfile supplies the host-validated local meter for one ModelID.
+// AnthropicInputProfile selects a host meter or the provider's token counter for one ModelID.
 type AnthropicInputProfile = model.AnthropicInputProfile
 
 type AnthropicAuthentication = model.AnthropicAuthentication
@@ -24,7 +24,7 @@ const (
 
 type AnthropicMessagesOptions = model.AnthropicMessagesOptions
 
-// NewMeteredAnthropicMessagesAdapter registers an explicit local meter for each supplied ModelID.
+// NewMeteredAnthropicMessagesAdapter registers an explicit input meter for each supplied ModelID.
 func NewMeteredAnthropicMessagesAdapter(maxOutputTokens uint64, profiles map[string]AnthropicInputProfile) ModelAdapter {
 	return NewAnthropicMessagesAdapterWithOptions(AnthropicMessagesOptions{MaxOutputTokens: maxOutputTokens, InputProfiles: profiles})
 }

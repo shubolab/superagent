@@ -16,12 +16,15 @@ import (
 )
 
 type wireBlock struct {
-	Type      string `json:"type"`
-	Text      string `json:"text"`
-	ID        string `json:"id"`
-	ToolUseID string `json:"tool_use_id"`
-	Content   string `json:"content"`
-	IsError   bool   `json:"is_error"`
+	Type      string  `json:"type"`
+	Thinking  *string `json:"thinking"`
+	Signature string  `json:"signature"`
+	Data      string  `json:"data"`
+	Text      string  `json:"text"`
+	ID        string  `json:"id"`
+	ToolUseID string  `json:"tool_use_id"`
+	Content   string  `json:"content"`
+	IsError   bool    `json:"is_error"`
 }
 
 type wireRequest struct {
@@ -41,6 +44,7 @@ type wireCall struct {
 
 type wireReply struct {
 	prefix, suffix string
+	status         int
 	flushed        chan struct{}
 	proceed        <-chan struct{}
 }
@@ -73,6 +77,10 @@ func (m *wireModel) serve(out http.ResponseWriter, req *http.Request) {
 	m.calls <- call
 	select {
 	case reply := <-call.reply:
+		if reply.status != 0 {
+			http.Error(out, reply.prefix, reply.status)
+			return
+		}
 		out.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(out, reply.prefix)
 		out.(http.Flusher).Flush()

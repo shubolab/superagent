@@ -108,7 +108,11 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 				var err error
 				measured, err = r.measureInput(s, subject, &req, policy)
 				if err != nil {
-					s.failModel(contract.Failed, contract.StopContextMeasurementUnavailable, 0)
+					if errors.Is(err, contract.ErrModelContinuationChanged) {
+						s.failAdapter(err)
+					} else {
+						s.failModel(contract.Failed, contract.StopContextMeasurementUnavailable, 0)
+					}
 					return
 				}
 				if measured.measurement.Tokens > measured.limit {
@@ -136,7 +140,7 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 			return
 		}
 		s.addUsageLocked(reply.Usage)
-		assistant := &contract.AssistantMessage{Text: reply.Text, ToolCalls: cloneCalls(reply.ToolCalls)}
+		assistant := &contract.AssistantMessage{Text: reply.Text, ToolCalls: reply.ToolCalls, Continuation: reply.Continuation}
 		if d := s.checkpoint; d != nil {
 			for i := range assistant.ToolCalls {
 				// Raw arguments use the same canonical form as the durable checkpoint.
@@ -237,6 +241,20 @@ func (s *state) failAdapter(err error) {
 		code = contract.StopModelContextOverflow
 	case errors.Is(err, contract.ErrModelAuthFailed):
 		code = contract.StopModelAuthFailed
+	case errors.Is(err, contract.ErrModelPaymentRequired):
+		code = contract.StopModelPaymentRequired
+	case errors.Is(err, contract.ErrModelRateLimited):
+		code = contract.StopModelRateLimited
+	case errors.Is(err, contract.ErrModelOverloaded):
+		code = contract.StopModelOverloaded
+	case errors.Is(err, contract.ErrModelRefused):
+		code = contract.StopModelRefused
+	case errors.Is(err, contract.ErrModelPaused):
+		code = contract.StopModelPaused
+	case errors.Is(err, contract.ErrModelContinuationChanged):
+		code = contract.StopModelContinuationChanged
+	case errors.Is(err, contract.ErrModelInputLimit):
+		code = contract.StopModelInputLimit
 	case errors.Is(err, contract.ErrModelNotFound):
 		code = contract.StopModelNotFound
 	case errors.Is(err, contract.ErrModelResponseTruncated):
@@ -263,6 +281,7 @@ func (s *state) failModel(outcome contract.RunOutcome, code contract.StopCode, l
 func (s *state) acceptModel(req contract.ModelRequest, draft string, event contract.ModelEvent, used map[contract.CallID]struct{}) (*contract.ModelReply, uint64) {
 	reply := event.Reply
 	if reply == nil || event.TextDelta != "" || !utf8.ValidString(reply.Text) ||
+		!validContinuation(reply.Continuation, req.RunID, len(reply.ToolCalls)) ||
 		(reply.Finish == contract.ModelFinishStop && len(reply.ToolCalls) != 0) ||
 		(reply.Finish == contract.ModelFinishToolCalls && (len(reply.ToolCalls) == 0 || len(req.Tools) == 0)) ||
 		(reply.Finish != contract.ModelFinishStop && reply.Finish != contract.ModelFinishToolCalls) {
@@ -270,6 +289,9 @@ func (s *state) acceptModel(req contract.ModelRequest, draft string, event contr
 		return nil, 0
 	}
 	output := uint64(len(draft)) + uint64(len(reply.Text)-sharedTextPrefix(draft, reply.Text))
+	if reply.Continuation != nil {
+		output += uint64(len(reply.Continuation.Data))
+	}
 	for _, call := range reply.ToolCalls {
 		bytes := uint64(len(call.CallID)) + uint64(len(call.Tool)) + uint64(len(call.Arguments))
 		if output > req.MaxOutputBytes || bytes > req.MaxOutputBytes-output {
@@ -289,6 +311,7 @@ func (s *state) acceptModel(req contract.ModelRequest, draft string, event contr
 	snapshot := *reply
 	snapshot.Usage = copyValue(reply.Usage)
 	snapshot.ToolCalls = cloneCalls(reply.ToolCalls)
+	snapshot.Continuation = cloneContinuation(reply.Continuation)
 	return &snapshot, output
 }
 

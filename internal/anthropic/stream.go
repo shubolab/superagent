@@ -23,6 +23,8 @@ type stream struct {
 	bytesLeft       uint64
 	thinkingLeft    uint64
 	discardThinking bool
+	runID           contract.RunID
+	binding         string
 	step            uint32
 	started         bool
 	complete        bool
@@ -31,6 +33,10 @@ type stream struct {
 	current         *block
 	blockIndex      uint32
 	text            strings.Builder
+	thinking        strings.Builder
+	signature       strings.Builder
+	replay          []replayPart
+	hasThinking     bool
 	partial         bytes.Buffer
 	toolCalls       []contract.ModelToolCall
 	ids             map[string]bool
@@ -72,7 +78,8 @@ func newStream(body io.ReadCloser, req contract.ModelRequest, discardThinking bo
 	frameLimit := int(4096 + 6*min(req.MaxOutputBytes, 42<<10))
 	return &stream{
 		reader: bufio.NewReaderSize(body, frameLimit), closeBody: sync.OnceValue(body.Close),
-		frameLimit: frameLimit, bytesLeft: req.MaxOutputBytes, thinkingLeft: req.MaxOutputBytes, discardThinking: discardThinking, step: req.Step, ids: make(map[string]bool),
+		frameLimit: frameLimit, bytesLeft: req.MaxOutputBytes, thinkingLeft: req.MaxOutputBytes, discardThinking: discardThinking,
+		runID: req.RunID, step: req.Step, ids: make(map[string]bool),
 	}
 }
 
@@ -160,16 +167,24 @@ func (s *stream) handle(event frame) (contract.ModelEvent, error) {
 		case "text":
 			return s.appendText(s.current.Text)
 		case "thinking":
-			if !s.discardThinking {
+			if s.current.Thinking != nil {
+				if err := s.addThinking(&s.thinking, *s.current.Thinking); err != nil {
+					return contract.ModelEvent{}, err
+				}
+			}
+			return contract.ModelEvent{}, s.addThinking(&s.signature, s.current.Signature)
+		case "redacted_thinking":
+			if s.current.Data == "" {
 				return contract.ModelEvent{}, protocol
 			}
-			if err := s.consumeThinking(len(s.current.Thinking) + len(s.current.Signature)); err != nil {
-				return contract.ModelEvent{}, err
-			}
-			s.current.Thinking, s.current.Signature = "", ""
+			return contract.ModelEvent{}, s.consumeThinking(len(s.current.Data))
 		case "tool_use":
 			wireID := s.current.ID
-			if !providerName(wireID) || !providerName(s.current.Name) || s.ids[wireID] || !contract.JSONObject(s.current.Input) {
+			input := bytes.TrimSpace(s.current.Input)
+			// Some compatible gateways omit the placeholder or send null.
+			// The accumulated input must still be an object before completion.
+			if !providerName(wireID) || !providerName(s.current.Name) || s.ids[wireID] ||
+				(len(input) != 0 && !bytes.Equal(input, []byte("null")) && !contract.JSONObject(input)) {
 				return contract.ModelEvent{}, protocol
 			}
 			s.ids[wireID] = true
@@ -188,9 +203,9 @@ func (s *stream) handle(event frame) (contract.ModelEvent, error) {
 		case s.current.Type == "text" && event.Delta.Type == "text_delta":
 			return s.appendText(event.Delta.Text)
 		case s.current.Type == "thinking" && event.Delta.Type == "thinking_delta":
-			return contract.ModelEvent{}, s.consumeThinking(len(event.Delta.Thinking))
+			return contract.ModelEvent{}, s.addThinking(&s.thinking, event.Delta.Thinking)
 		case s.current.Type == "thinking" && event.Delta.Type == "signature_delta":
-			return contract.ModelEvent{}, s.consumeThinking(len(event.Delta.Signature))
+			return contract.ModelEvent{}, s.addThinking(&s.signature, event.Delta.Signature)
 		case s.current.Type == "tool_use" && event.Delta.Type == "input_json_delta":
 			if !s.charge(len(event.Delta.PartialJSON)) {
 				return contract.ModelEvent{}, contract.ErrModelOutputLimit
@@ -219,6 +234,23 @@ func (s *stream) handle(event frame) (contract.ModelEvent, error) {
 			})
 			s.partial.Reset()
 		}
+		if !s.discardThinking {
+			part := replayPart{Kind: s.current.Type}
+			switch part.Kind {
+			case "text":
+				part.End = s.text.Len()
+			case "thinking":
+				text := s.thinking.String()
+				part.Block = &block{Type: part.Kind, Thinking: &text, Signature: s.signature.String()}
+				s.thinking.Reset()
+				s.signature.Reset()
+				s.hasThinking = true
+			case "redacted_thinking":
+				part.Block = &block{Type: part.Kind, Data: s.current.Data}
+				s.hasThinking = true
+			}
+			s.replay = append(s.replay, part)
+		}
 		s.current = nil
 		s.blockIndex++
 	case "message_delta":
@@ -245,6 +277,14 @@ func (s *stream) handle(event frame) (contract.ModelEvent, error) {
 			return contract.ModelEvent{}, contract.ErrModelAuthFailed
 		case "not_found_error":
 			return contract.ModelEvent{}, contract.ErrModelNotFound
+		case "rate_limit_error":
+			return contract.ModelEvent{}, contract.ErrModelRateLimited
+		case "overloaded_error":
+			return contract.ModelEvent{}, contract.ErrModelOverloaded
+		case "request_too_large":
+			return contract.ModelEvent{}, contract.ErrModelInputLimit
+		case "payment_required_error", "billing_error":
+			return contract.ModelEvent{}, contract.ErrModelPaymentRequired
 		default:
 			return contract.ModelEvent{}, errRequest
 		}
@@ -264,18 +304,37 @@ func (s *stream) finish() (contract.ModelEvent, error) {
 	switch {
 	case s.stop == "max_tokens":
 		return contract.ModelEvent{}, contract.ErrModelResponseTruncated
+	case s.stop == "model_context_window_exceeded":
+		return contract.ModelEvent{}, contract.ErrModelContextOverflow
+	case s.stop == "refusal":
+		return contract.ModelEvent{}, contract.ErrModelRefused
+	case s.stop == "pause_turn":
+		return contract.ModelEvent{}, contract.ErrModelPaused
 	case s.invalidArgs:
 		return contract.ModelEvent{}, contract.ErrModelResponseProtocol
-	case s.stop == "end_turn" && len(s.toolCalls) == 0:
+	case (s.stop == "end_turn" || s.stop == "stop_sequence") && len(s.toolCalls) == 0:
 		finish = contract.ModelFinishStop
 	case s.stop == "tool_use" && len(s.toolCalls) != 0:
 		finish = contract.ModelFinishToolCalls
 	default:
 		return contract.ModelEvent{}, contract.ErrModelResponseProtocol
 	}
+	var continuation *contract.ModelContinuation
+	if finish == contract.ModelFinishToolCalls && s.hasThinking {
+		for _, part := range s.replay {
+			if part.Block != nil && !replayableThinking(part.Block) {
+				return contract.ModelEvent{}, contract.ErrModelResponseProtocol
+			}
+		}
+		data, err := json.Marshal(s.replay)
+		if err != nil || !s.charge(len(data)) {
+			return contract.ModelEvent{}, contract.ErrModelOutputLimit
+		}
+		continuation = &contract.ModelContinuation{RunID: s.runID, Binding: s.binding, Data: data}
+	}
 	s.complete = true
 	return contract.ModelEvent{Kind: contract.ModelCompleted, Reply: &contract.ModelReply{
-		Finish: finish, Text: s.text.String(), ToolCalls: s.toolCalls, Usage: s.usage.total(),
+		Finish: finish, Text: s.text.String(), ToolCalls: s.toolCalls, Usage: s.usage.total(), Continuation: continuation,
 	}}, nil
 }
 
@@ -295,6 +354,16 @@ func (s *stream) consumeThinking(n int) error {
 		return contract.ErrModelOutputLimit
 	}
 	s.thinkingLeft -= uint64(n)
+	return nil
+}
+
+func (s *stream) addThinking(out *strings.Builder, text string) error {
+	if err := s.consumeThinking(len(text)); err != nil {
+		return err
+	}
+	if !s.discardThinking {
+		out.WriteString(text)
+	}
 	return nil
 }
 

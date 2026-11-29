@@ -80,6 +80,7 @@ type (
 	ModelEvent                  = contract.ModelEvent
 	ModelFinishReason           = contract.ModelFinishReason
 	ModelReply                  = contract.ModelReply
+	ModelContinuation           = contract.ModelContinuation
 	EventStream                 = contract.EventStream
 	EventKind                   = contract.EventKind
 	Event                       = contract.Event
@@ -146,6 +147,12 @@ const (
 	StopCancelled                     = contract.StopCancelled
 	StopDeadline                      = contract.StopDeadline
 	StopModelAuthFailed               = contract.StopModelAuthFailed
+	StopModelPaymentRequired          = contract.StopModelPaymentRequired
+	StopModelRateLimited              = contract.StopModelRateLimited
+	StopModelOverloaded               = contract.StopModelOverloaded
+	StopModelRefused                  = contract.StopModelRefused
+	StopModelPaused                   = contract.StopModelPaused
+	StopModelContinuationChanged      = contract.StopModelContinuationChanged
 	StopModelNotFound                 = contract.StopModelNotFound
 	StopModelFailure                  = contract.StopModelFailure
 	StopModelTruncated                = contract.StopModelTruncated
@@ -176,6 +183,13 @@ var (
 	ErrReadLimit                     = contract.ErrReadLimit
 	ErrInvalidConfiguration          = contract.ErrInvalidConfiguration
 	ErrModelAuthFailed               = contract.ErrModelAuthFailed
+	ErrModelPaymentRequired          = contract.ErrModelPaymentRequired
+	ErrModelRateLimited              = contract.ErrModelRateLimited
+	ErrModelOverloaded               = contract.ErrModelOverloaded
+	ErrModelRefused                  = contract.ErrModelRefused
+	ErrModelPaused                   = contract.ErrModelPaused
+	ErrModelContinuationChanged      = contract.ErrModelContinuationChanged
+	ErrModelInputLimit               = contract.ErrModelInputLimit
 	ErrModelNotFound                 = contract.ErrModelNotFound
 	ErrModelResponseTruncated        = contract.ErrModelResponseTruncated
 	ErrModelResponseProtocol         = contract.ErrModelResponseProtocol

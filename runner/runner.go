@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -260,6 +261,10 @@ func (r *Runner) Cancel(ctx context.Context, subject contract.SubjectID, id cont
 
 // ValidHistory checks message shape and complete tool batches in their original order.
 func ValidHistory(history []contract.Message) bool {
+	return validHistory(history, "")
+}
+
+func validHistory(history []contract.Message, runID contract.RunID) bool {
 	for i := 0; i < len(history); i++ {
 		m := history[i]
 		if m.Tool != nil {
@@ -268,7 +273,7 @@ func ValidHistory(history []contract.Message) bool {
 		switch {
 		case m.User != nil && m.Assistant == nil && utf8.ValidString(m.User.Text):
 		case m.Assistant != nil && m.User == nil && utf8.ValidString(m.Assistant.Text):
-			if !validCalls(m.Assistant.ToolCalls, nil) {
+			if !validCalls(m.Assistant.ToolCalls, nil) || !validContinuation(m.Assistant.Continuation, runID, len(m.Assistant.ToolCalls)) {
 				return false
 			}
 			for _, call := range m.Assistant.ToolCalls {
@@ -288,6 +293,11 @@ func ValidHistory(history []contract.Message) bool {
 		}
 	}
 	return true
+}
+
+func validContinuation(c *contract.ModelContinuation, runID contract.RunID, tools int) bool {
+	return c == nil || (tools > 0 && runID != "" && c.RunID == runID && len(c.Binding) == 64 &&
+		utf8.Valid(c.Data) && len(c.Data) > 0 && c.Data[0] == '[' && json.Valid(c.Data))
 }
 
 func (r *Runner) normalizedEnvironment(input *contract.EnvironmentRequirement) *contract.EnvironmentRequirement {
@@ -361,6 +371,15 @@ func cloneAssistant(message *contract.AssistantMessage) *contract.AssistantMessa
 	clone := copyValue(message)
 	if clone != nil {
 		clone.ToolCalls = cloneCalls(clone.ToolCalls)
+		clone.Continuation = cloneContinuation(clone.Continuation)
+	}
+	return clone
+}
+
+func cloneContinuation(continuation *contract.ModelContinuation) *contract.ModelContinuation {
+	clone := copyValue(continuation)
+	if clone != nil {
+		clone.Data = bytes.Clone(clone.Data)
 	}
 	return clone
 }

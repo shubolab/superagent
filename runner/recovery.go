@@ -85,7 +85,7 @@ func readCheckpoint(path string, id runIdentity) (checkpoint, error) {
 	}
 	if c.Format != 1 || c.Identity != id || c.Request.ID != id.ID || !c.Request.Recoverable ||
 		c.Deadline.IsZero() || c.BindingVersion == "" || c.ReconcileTimeout <= 0 ||
-		!ValidHistory(c.Messages) || len(c.Messages) == 0 || c.Messages[0].User == nil || *c.Messages[0].User != c.Request.Input ||
+		!validHistory(c.Messages, id.ID) || len(c.Messages) == 0 || c.Messages[0].User == nil || *c.Messages[0].User != c.Request.Input ||
 		!c.validBalance() || !c.validOwner() ||
 		(c.Step == 0 && c.Result == nil) || (c.Result == nil) != c.FinishedAt.IsZero() ||
 		(c.Result != nil && (c.Result.RunID != id.ID || c.Result.Outcome == "")) ||
@@ -119,6 +119,7 @@ func (c checkpoint) validPosition() bool {
 		return c.Intent == nil && len(c.ToolResults) == 0
 	}
 	if c.ModelInFlight || !validCalls(c.Pending.ToolCalls, nil) || len(c.Pending.ToolCalls) == 0 ||
+		!validContinuation(c.Pending.Continuation, c.Identity.ID, len(c.Pending.ToolCalls)) ||
 		len(c.ToolResults) > len(c.Pending.ToolCalls) {
 		return false
 	}

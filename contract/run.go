@@ -44,6 +44,12 @@ const (
 	StopCancelled                     = legacy.StopCancelled
 	StopDeadline                      = legacy.StopDeadline
 	StopModelAuthFailed               = legacy.StopModelAuthFailed
+	StopModelPaymentRequired          = legacy.StopModelPaymentRequired
+	StopModelRateLimited              = legacy.StopModelRateLimited
+	StopModelOverloaded               = legacy.StopModelOverloaded
+	StopModelRefused                  = legacy.StopModelRefused
+	StopModelPaused                   = legacy.StopModelPaused
+	StopModelContinuationChanged      = legacy.StopModelContinuationChanged
 	StopModelNotFound                 = legacy.StopModelNotFound
 	StopModelFailure                  = legacy.StopModelFailure
 	StopModelTruncated                = legacy.StopModelTruncated

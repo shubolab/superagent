@@ -314,6 +314,7 @@ type runRecord struct {
 	ReconcileUntil   time.Time
 	ReconcileTimeout time.Duration
 	ModelInFlight    bool
+	Pending          *sdk.AssistantMessage
 	Intent           *struct {
 		Key    sdk.ReceiptKey
 		Limits sdk.ToolLimits

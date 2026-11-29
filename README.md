@@ -13,4 +13,4 @@ SuperAgent 是一个 Go Agent 底座。独立 TUI 和 Go SDK 共用进程内运�
 
 配置 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN` 后，运行 `go run ./cmd/superagent -model <模型 ID>` 打开一个新对话。`Ctrl+N` 新建对话，`Ctrl+S` 搜索并打开历史。默认一个运行名额，可用 `-parallel 2` 同时运行两条会话。
 
-兼容网关通过 `ANTHROPIC_BASE_URL` 配置。对已验证可省略思考块的网关显式加 `-discard-thinking`。恢复在途 Run 时使用原模型、端点和适配模式。升级前以通用标识保存、缺少原模型身份的在途 Run 会保留为待核对。
+兼容网关通过 `ANTHROPIC_BASE_URL` 配置。默认按原样回传同一工具轮的签名思考块。支持省略这些块的网关可显式加 `-discard-thinking`。恢复在途 Run 时使用原模型、端点和适配模式。协议行为和验收见 [Anthropic Messages 兼容性](docs/specs/anthropic-compatibility.md)。

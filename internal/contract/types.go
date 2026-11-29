@@ -3,6 +3,7 @@ package contract
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -62,8 +63,9 @@ type UserMessage struct {
 }
 
 type AssistantMessage struct {
-	Text      string
-	ToolCalls []ModelToolCall `json:",omitempty"`
+	Text         string
+	ToolCalls    []ModelToolCall    `json:",omitempty"`
+	Continuation *ModelContinuation `json:",omitempty"`
 }
 
 type ModelProvider interface {
@@ -108,10 +110,19 @@ const (
 )
 
 type ModelReply struct {
-	Finish    ModelFinishReason
-	Text      string
-	Usage     *Usage
-	ToolCalls []ModelToolCall
+	Finish       ModelFinishReason
+	Text         string
+	Usage        *Usage
+	ToolCalls    []ModelToolCall
+	Continuation *ModelContinuation `json:",omitempty"`
+}
+
+// ModelContinuation is opaque adapter data for the next tool-result request of this Run.
+// It is never included in a published result or a new Run's history.
+type ModelContinuation struct {
+	RunID   RunID
+	Binding string
+	Data    json.RawMessage
 }
 
 type Usage struct {
@@ -166,23 +177,29 @@ const (
 type StopCode string
 
 const (
-	StopCancelled             StopCode = "run_cancelled"
-	StopDeadline              StopCode = "run_deadline"
-	StopModelAuthFailed       StopCode = "model_auth_failed"
-	StopModelNotFound         StopCode = "model_not_found"
-	StopModelFailure          StopCode = "model_request_failed"
-	StopModelTruncated        StopCode = "model_truncated"
-	StopModelProtocol         StopCode = "model_protocol_error"
-	StopModelInputLimit       StopCode = "model_input_limit"
-	StopModelOutputLimit      StopCode = "model_output_limit"
-	StopModelRequestLimit     StopCode = "model_request_limit"
-	StopToolRequestLimit      StopCode = "tool_request_limit"
-	StopToolRawOutputLimit    StopCode = "tool_raw_output_limit"
-	StopToolScanLimit         StopCode = "tool_scan_limit"
-	StopToolReceiptLimit      StopCode = "tool_receipt_limit"
-	StopToolUnknown           StopCode = "tool_outcome_unknown"
-	StopEnvironmentCapability StopCode = "environment_capability_unavailable"
-	StopEnvironmentFailure    StopCode = "environment_failed"
+	StopCancelled                StopCode = "run_cancelled"
+	StopDeadline                 StopCode = "run_deadline"
+	StopModelAuthFailed          StopCode = "model_auth_failed"
+	StopModelPaymentRequired     StopCode = "model_payment_required"
+	StopModelRateLimited         StopCode = "model_rate_limited"
+	StopModelOverloaded          StopCode = "model_overloaded"
+	StopModelRefused             StopCode = "model_refused"
+	StopModelPaused              StopCode = "model_paused"
+	StopModelContinuationChanged StopCode = "model_continuation_changed"
+	StopModelNotFound            StopCode = "model_not_found"
+	StopModelFailure             StopCode = "model_request_failed"
+	StopModelTruncated           StopCode = "model_truncated"
+	StopModelProtocol            StopCode = "model_protocol_error"
+	StopModelInputLimit          StopCode = "model_input_limit"
+	StopModelOutputLimit         StopCode = "model_output_limit"
+	StopModelRequestLimit        StopCode = "model_request_limit"
+	StopToolRequestLimit         StopCode = "tool_request_limit"
+	StopToolRawOutputLimit       StopCode = "tool_raw_output_limit"
+	StopToolScanLimit            StopCode = "tool_scan_limit"
+	StopToolReceiptLimit         StopCode = "tool_receipt_limit"
+	StopToolUnknown              StopCode = "tool_outcome_unknown"
+	StopEnvironmentCapability    StopCode = "environment_capability_unavailable"
+	StopEnvironmentFailure       StopCode = "environment_failed"
 )
 
 const (
@@ -213,19 +230,26 @@ type Result struct {
 }
 
 var (
-	ErrInvalidConfiguration   = errors.New("invalid configuration")
-	ErrModelAuthFailed        = errors.New("model_auth_failed")
-	ErrModelNotFound          = errors.New("model_not_found")
-	ErrModelResponseTruncated = errors.New("model_truncated")
-	ErrModelResponseProtocol  = errors.New("model_protocol_error")
-	ErrModelOutputLimit       = errors.New("model_output_limit")
-	ErrBindingNotFound        = errors.New("binding not found")
-	ErrAccessDenied           = errors.New("access denied")
-	ErrInvalidRequest         = errors.New("invalid request")
-	ErrStartOutcomeUnknown    = errors.New("run start outcome unknown")
-	ErrStartConflict          = errors.New("start request conflicts with an existing run")
-	ErrRunNotFound            = errors.New("run not found")
-	ErrObservationAlreadyUsed = errors.New("run observation already used")
-	ErrObserveOverflow        = errors.New("observation buffer overflow")
-	ErrStreamClosed           = errors.New("stream closed")
+	ErrInvalidConfiguration     = errors.New("invalid configuration")
+	ErrModelAuthFailed          = errors.New("model_auth_failed")
+	ErrModelPaymentRequired     = errors.New("model_payment_required")
+	ErrModelRateLimited         = errors.New("model_rate_limited")
+	ErrModelOverloaded          = errors.New("model_overloaded")
+	ErrModelRefused             = errors.New("model_refused")
+	ErrModelPaused              = errors.New("model_paused")
+	ErrModelContinuationChanged = errors.New("model_continuation_changed")
+	ErrModelInputLimit          = errors.New("model_input_limit")
+	ErrModelNotFound            = errors.New("model_not_found")
+	ErrModelResponseTruncated   = errors.New("model_truncated")
+	ErrModelResponseProtocol    = errors.New("model_protocol_error")
+	ErrModelOutputLimit         = errors.New("model_output_limit")
+	ErrBindingNotFound          = errors.New("binding not found")
+	ErrAccessDenied             = errors.New("access denied")
+	ErrInvalidRequest           = errors.New("invalid request")
+	ErrStartOutcomeUnknown      = errors.New("run start outcome unknown")
+	ErrStartConflict            = errors.New("start request conflicts with an existing run")
+	ErrRunNotFound              = errors.New("run not found")
+	ErrObservationAlreadyUsed   = errors.New("run observation already used")
+	ErrObserveOverflow          = errors.New("observation buffer overflow")
+	ErrStreamClosed             = errors.New("stream closed")
 )

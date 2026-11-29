@@ -122,6 +122,13 @@ func withRunOutcome(lines []string, outcome sdk.RunOutcome, stop *sdk.StopDetail
 			}
 		}
 		return historyTail(lines, []string{text})
+	case sdk.Failed:
+		if stop != nil {
+			if reason := modelFailureLabel(stop.Code); reason != "" {
+				return historyTail(lines, []string{"Run · " + reason})
+			}
+		}
+		return lines
 	case sdk.ToolOutcomeUnknown:
 		text := "Run · 工具结果待核对"
 		if stop != nil && stop.CallID != "" {
@@ -130,6 +137,39 @@ func withRunOutcome(lines []string, outcome sdk.RunOutcome, stop *sdk.StopDetail
 		return historyTail(lines, []string{text})
 	default:
 		return lines
+	}
+}
+
+func modelFailureLabel(code sdk.StopCode) string {
+	switch code {
+	case sdk.StopModelPaymentRequired:
+		return "模型网关拒绝请求（HTTP 402，计费问题）"
+	case sdk.StopModelRateLimited:
+		return "模型服务已限流"
+	case sdk.StopModelOverloaded:
+		return "模型服务过载"
+	case sdk.StopModelRefused:
+		return "模型拒绝回复"
+	case sdk.StopModelPaused:
+		return "模型暂停了服务端工具调用"
+	case sdk.StopModelContinuationChanged:
+		return "模型工具续轮的原请求已变化"
+	case sdk.StopModelContextOverflow:
+		return "模型上下文窗口已耗尽"
+	case sdk.StopModelInputLimit:
+		return "模型服务拒绝过大的请求"
+	case sdk.StopModelAuthFailed:
+		return "模型鉴权失败"
+	case sdk.StopModelNotFound:
+		return "模型不存在或当前账户不可用"
+	case sdk.StopModelFailure:
+		return "模型请求失败，请检查网关连接或服务状态"
+	case sdk.StopModelProtocol:
+		return "模型回复格式错误"
+	case sdk.StopModelTruncated:
+		return "模型回复提前中断"
+	default:
+		return ""
 	}
 }
 
