@@ -33,6 +33,7 @@ func TestSearchAcceptance(t *testing.T) {
 		{"model-binding", commandRecoveryModelBinding},
 		{"gateway-thinking", commandGatewayThinking},
 		{"native-thinking-recovery", commandNativeThinkingRecovery},
+		{"native-thinking-multi-round", commandNativeThinkingMultiRound},
 		{"gateway-payment", commandGatewayPayment},
 		{"session-navigation", commandSessionNavigation},
 	}

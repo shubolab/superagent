@@ -26,7 +26,7 @@ func TestContinuationBindsTheOriginalRequest(t *testing.T) {
 	call := contract.ModelToolCall{CallID: "anthropic:1:toolu_fixture", Tool: "search", Arguments: json.RawMessage(`{}`)}
 	req.Messages = append(req.Messages, contract.Message{Assistant: &contract.AssistantMessage{
 		ToolCalls:    []contract.ModelToolCall{call},
-		Continuation: &contract.ModelContinuation{RunID: req.RunID, Data: layout, Binding: c.continuationBinding(req.RunID, prefix)},
+		Continuation: &contract.ModelContinuation{RunID: req.RunID, Data: layout, Binding: c.continuationBinding(req.RunID, prefix.body)},
 	}}, contract.Message{Tool: &contract.ToolMessage{Tool: call.Tool, Result: contract.ToolResult{CallID: call.CallID}}})
 	if _, err := c.encode("native", req); err != nil {
 		t.Fatal(err)

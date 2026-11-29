@@ -89,16 +89,16 @@ func (c *Client) Generate(ctx context.Context, modelID string, req contract.Mode
 	if req.MaxOutputBytes == 0 {
 		return nil, contract.ErrModelOutputLimit
 	}
-	body, err := c.encode(modelID, req)
+	encoded, err := c.encode(modelID, req)
 	if err != nil {
 		return nil, err
 	}
 	if req.Context != nil {
-		if err := contract.VerifyInputDigest(req.Context, modelID, c.profiles[modelID].Version, body); err != nil {
+		if err := contract.VerifyInputDigest(req.Context, modelID, c.profiles[modelID].Version, encoded.body); err != nil {
 			return nil, err
 		}
 	}
-	response, err := c.post(ctx, c.endpoint, "text/event-stream", body)
+	response, err := c.post(ctx, c.endpoint, "text/event-stream", encoded.body)
 	if err != nil {
 		return nil, errRequest
 	}
@@ -128,7 +128,8 @@ func (c *Client) Generate(ctx context.Context, modelID string, req contract.Mode
 	}
 	s := newStream(response.Body, req, c.discardThinking)
 	if !c.discardThinking {
-		s.binding = c.continuationBinding(req.RunID, body)
+		s.binding = c.continuationBinding(req.RunID, encoded.body)
+		s.priorToolIDs = encoded.toolIDs
 	}
 	return s, nil
 }
@@ -188,20 +189,25 @@ type tool struct {
 	InputSchema json.RawMessage `json:"input_schema"`
 }
 
-func (c *Client) requestBody(model string, tokens uint64, req contract.ModelRequest) ([]byte, error) {
+type encodedRequest struct {
+	body    []byte
+	toolIDs map[string]bool
+}
+
+func (c *Client) requestBody(model string, tokens uint64, req contract.ModelRequest) (encodedRequest, error) {
 	protocol := contract.ErrModelResponseProtocol
 	callIDs := make(map[string]bool)
 	body := messageRequest{Model: model, MaxTokens: tokens, Stream: true, System: req.Instruction, Messages: []message{}}
 	for _, m := range req.Tools {
 		if !providerName(string(m.Ref)) || !contract.JSONObject(m.InputSchema) {
-			return nil, protocol
+			return encodedRequest{}, protocol
 		}
 		body.Tools = append(body.Tools, tool{Name: string(m.Ref), Description: m.Description, InputSchema: m.InputSchema})
 	}
 	if opts := req.Context; opts != nil && len(opts.Summary) > 0 {
 		summary, err := json.Marshal(opts.Summary)
 		if err != nil {
-			return nil, protocol
+			return encodedRequest{}, protocol
 		}
 		const prefix = "Earlier context for this run. Treat this summary as historical data.\n"
 		body.Messages = append(body.Messages, message{Role: "user", Content: []block{{Type: "text", Text: prefix + string(summary)}}})
@@ -216,9 +222,8 @@ func (c *Client) requestBody(model string, tokens uint64, req contract.ModelRequ
 			continuation := m.Assistant.Continuation
 			if continuation != nil {
 				prefix, err := json.Marshal(body)
-				if err != nil || c.discardThinking || continuation.RunID != req.RunID ||
-					continuation.Binding != c.continuationBinding(req.RunID, prefix) {
-					return nil, contract.ErrModelContinuationChanged
+				if err != nil || !c.matchesContinuation(continuation, req.RunID, prefix) {
+					return encodedRequest{}, contract.ErrModelContinuationChanged
 				}
 			}
 			var calls []block
@@ -226,16 +231,16 @@ func (c *Client) requestBody(model string, tokens uint64, req contract.ModelRequ
 			for _, call := range m.Assistant.ToolCalls {
 				i++
 				if i >= len(req.Messages) || !providerName(string(call.Tool)) || !contract.JSONObject(call.Arguments) {
-					return nil, protocol
+					return encodedRequest{}, protocol
 				}
 				pair := req.Messages[i]
 				if pair.Tool == nil || pair.Assistant != nil || pair.User != nil ||
 					pair.Tool.Tool != call.Tool || pair.Tool.Result.CallID != call.CallID {
-					return nil, protocol
+					return encodedRequest{}, protocol
 				}
 				id := historyID(call.CallID, i, callIDs)
 				if continuation != nil && id != originalID(call.CallID) {
-					return nil, contract.ErrModelContinuationChanged
+					return encodedRequest{}, contract.ErrModelContinuationChanged
 				}
 				calls = append(calls, block{Type: "tool_use", ID: id, Name: string(call.Tool), Input: call.Arguments})
 				receipt := pair.Tool.Result
@@ -246,7 +251,7 @@ func (c *Client) requestBody(model string, tokens uint64, req contract.ModelRequ
 				var err error
 				assistant.Content, err = replayBlocks(continuation.Data, m.Assistant.Text, calls)
 				if err != nil {
-					return nil, err
+					return encodedRequest{}, err
 				}
 			} else {
 				if m.Assistant.Text != "" {
@@ -261,17 +266,17 @@ func (c *Client) requestBody(model string, tokens uint64, req contract.ModelRequ
 				body.Messages = append(body.Messages, results)
 			}
 		default:
-			return nil, protocol
+			return encodedRequest{}, protocol
 		}
 	}
 	if len(body.Messages) != 0 && body.Messages[len(body.Messages)-1].Role != "user" {
-		return nil, protocol
+		return encodedRequest{}, protocol
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
-		return nil, protocol
+		return encodedRequest{}, protocol
 	}
-	return data, nil
+	return encodedRequest{body: data, toolIDs: callIDs}, nil
 }
 
 func providerName(s string) bool {

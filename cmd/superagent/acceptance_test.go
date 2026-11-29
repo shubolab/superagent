@@ -287,7 +287,7 @@ type journalEntry struct {
 	Scan    *durable.ScanMeasurement `json:",omitempty"`
 }
 
-func (s *searchCase) checkpoint(id sdk.RunID) runRecord {
+func (s *searchCase) checkpointPath(id sdk.RunID) string {
 	s.t.Helper()
 	key, err := durable.Digest(struct {
 		Runner  sdk.RunnerRef
@@ -297,8 +297,13 @@ func (s *searchCase) checkpoint(id sdk.RunID) runRecord {
 	if err != nil {
 		s.t.Fatal(err)
 	}
+	return filepath.Join(s.state, "runs", key+".run")
+}
+
+func (s *searchCase) checkpoint(id sdk.RunID) runRecord {
+	s.t.Helper()
 	var record runRecord
-	data, err := os.ReadFile(filepath.Join(s.state, "runs", key+".run"))
+	data, err := os.ReadFile(s.checkpointPath(id))
 	if err == nil {
 		err = json.Unmarshal(data, &record)
 	}

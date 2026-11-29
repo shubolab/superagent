@@ -59,11 +59,11 @@ func TestProviderMeterCountsTheGeneratedInput(t *testing.T) {
 	meter := client.InputMeter("native")
 	got, err := meter.MeasureInput(t.Context(), req)
 	if err != nil || got.Tokens != 27 || got.Kind != contract.MeasurementExact ||
-		got.InputDigest != contract.InputDigest("native", "provider-v1", encoded) {
+		got.InputDigest != contract.InputDigest("native", "provider-v1", encoded.body) {
 		t.Fatalf("provider measurement = %+v, %v", got, err)
 	}
 	var expected map[string]json.RawMessage
-	if err := json.Unmarshal(encoded, &expected); err != nil {
+	if err := json.Unmarshal(encoded.body, &expected); err != nil {
 		t.Fatal(err)
 	}
 	delete(expected, "stream")

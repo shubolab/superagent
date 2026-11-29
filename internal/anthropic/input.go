@@ -52,7 +52,7 @@ func (m inputMeter) MeasureInput(ctx context.Context, req contract.ModelRequest)
 	if err := ctx.Err(); err != nil {
 		return contract.InputTokenMeasurement{}, err
 	}
-	body, err := m.client.encode(m.modelID, req)
+	encoded, err := m.client.encode(m.modelID, req)
 	if err != nil {
 		return contract.InputTokenMeasurement{}, err
 	}
@@ -60,13 +60,13 @@ func (m inputMeter) MeasureInput(ctx context.Context, req contract.ModelRequest)
 	if m.profile.UseProviderCount {
 		count = m.client.countInput
 	}
-	tokens, err := count(ctx, bytes.Clone(body))
+	tokens, err := count(ctx, bytes.Clone(encoded.body))
 	if err != nil {
 		return contract.InputTokenMeasurement{}, contract.ErrContextMeasurementUnavailable
 	}
 	return contract.InputTokenMeasurement{
 		Tokens: tokens, Kind: m.profile.Kind, ProfileVersion: m.profile.Version,
-		InputDigest: contract.InputDigest(m.modelID, m.profile.Version, body),
+		InputDigest: contract.InputDigest(m.modelID, m.profile.Version, encoded.body),
 	}, nil
 }
 
@@ -100,14 +100,14 @@ func (c *Client) countInput(ctx context.Context, body []byte) (uint64, error) {
 	return *result.InputTokens, nil
 }
 
-func (c *Client) encode(modelID string, req contract.ModelRequest) ([]byte, error) {
+func (c *Client) encode(modelID string, req contract.ModelRequest) (encodedRequest, error) {
 	maxOutput := c.tokens
 	if opts := req.Context; opts != nil {
 		if _, ok := c.profiles[modelID]; !ok {
-			return nil, contract.ErrContextMeasurementUnavailable
+			return encodedRequest{}, contract.ErrContextMeasurementUnavailable
 		}
 		if opts.MaxOutputTokens == 0 || opts.MaxOutputTokens > c.tokens {
-			return nil, contract.ErrContextInputChanged
+			return encodedRequest{}, contract.ErrContextInputChanged
 		}
 		maxOutput = opts.MaxOutputTokens
 	}

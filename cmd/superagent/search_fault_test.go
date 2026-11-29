@@ -120,6 +120,13 @@ func TestSearchCommandChild(t *testing.T) {
 		}
 		journal.Tool = meteredSearch{Tool: journal.Tool, fault: fault}
 		binding.Tool = auditedReceipt{ReceiptTool: journal, fault: fault}
+		if mode == "hold-prepare" {
+			prepare := binding.Prepare
+			binding.Prepare = func(args json.RawMessage) (string, error) {
+				fault.park("prepare-ready", "")
+				return prepare(args)
+			}
+		}
 		assembly.mesh.LocalTools["search"] = binding
 		if mode == "hold-settled" {
 			runner := assembly.mesh.LocalRunners["local"]

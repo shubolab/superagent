@@ -94,6 +94,7 @@ func TestToolInputPlaceholderRequiresCompleteObject(t *testing.T) {
 	}{
 		{"null with object", `,"input":null`, `{"query":"needle"}`, true},
 		{"missing with object", ``, `{"query":"needle"}`, true},
+		{"static empty object", `,"input":{}`, ``, true},
 		{"null without delta", `,"input":null`, ``, false},
 		{"missing with incomplete delta", ``, `{"query":`, false},
 		{"array placeholder", `,"input":[]`, `{}`, false},
@@ -107,8 +108,12 @@ func TestToolInputPlaceholderRequiresCompleteObject(t *testing.T) {
 			defer stream.Close()
 			event, err := stream.Recv()
 			if test.valid {
+				want := test.delta
+				if want == "" {
+					want = `{}`
+				}
 				if err != nil || event.Kind != contract.ModelCompleted || len(event.Reply.ToolCalls) != 1 ||
-					string(event.Reply.ToolCalls[0].Arguments) != test.delta {
+					string(event.Reply.ToolCalls[0].Arguments) != want {
 					t.Fatalf("completed tool = %+v, %v", event.Reply, err)
 				}
 			} else if !errors.Is(err, contract.ErrModelResponseProtocol) || event.Kind != "" {

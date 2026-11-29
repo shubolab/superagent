@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/shubolab/superagent/internal/contract"
 )
 
 type SetupCode string
@@ -225,6 +227,14 @@ type boundModel struct {
 
 func (m boundModel) Generate(ctx context.Context, req Request) (Stream, error) {
 	return m.client.Generate(ctx, m.modelID, req)
+}
+
+func (m boundModel) ValidateContinuation(req Request, pending *AssistantMessage) error {
+	client, ok := m.client.(AdapterContinuationValidator)
+	if !ok {
+		return contract.ErrModelContinuationChanged
+	}
+	return client.ValidateContinuation(m.modelID, req, pending)
 }
 
 type meteredBoundModel struct {

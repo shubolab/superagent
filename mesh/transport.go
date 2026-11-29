@@ -17,6 +17,12 @@ type MeshTransport interface {
 	OpenStream(ctx context.Context, req MeshRequest) (MeshStream, error)
 }
 
+// ContinuationValidator is the read-only validation path for pending model tool batches.
+// Transports supporting recoverable model continuations implement it alongside MeshTransport.
+type ContinuationValidator interface {
+	ValidateContinuation(context.Context, contract.SubjectID, contract.ModelRequest, *contract.AssistantMessage) error
+}
+
 type MeshStream interface {
 	Recv() (MeshFrame, error)
 	Close() error

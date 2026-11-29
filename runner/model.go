@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/shubolab/superagent/internal/contract"
+	"github.com/shubolab/superagent/mesh"
 )
 
 func (r *Runner) generate(s *state, subject contract.SubjectID) {
@@ -34,6 +35,10 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 		balance, firstStep, pending = d.data.Balance, d.data.Step, d.data.Pending
 		s.mu.Unlock()
 		if !r.resumePosition(s, env, &balance) {
+			return
+		}
+		if err := r.validatePendingContinuation(s, subject, pending); err != nil {
+			s.failAdapter(err)
 			return
 		}
 	}
@@ -67,11 +72,7 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 		s.step = step
 		committed := s.messages
 		s.mu.Unlock()
-		req := contract.ModelRequest{
-			RunID: s.request.ID, Step: step, Model: s.request.Model, Instruction: s.request.Instruction,
-			Messages: append(cloneMessages(s.request.History), cloneMessages(committed)...),
-			Tools:    r.modelTools(s.request.Tools), MaxOutputBytes: balance.Output,
-		}
+		req := r.modelRequest(s, committed, step, balance.Output)
 		switch {
 		case balance.ModelRequests == 0 || step == 0:
 			s.failModel(contract.BudgetExceeded, contract.StopModelRequestLimit, s.budget.ModelRequests)
@@ -171,6 +172,36 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 			return
 		}
 	}
+}
+
+func (r *Runner) modelRequest(s *state, committed []contract.Message, step uint32, output uint64) contract.ModelRequest {
+	return contract.ModelRequest{
+		RunID: s.request.ID, Step: step, Model: s.request.Model, Instruction: s.request.Instruction,
+		Messages: append(cloneMessages(s.request.History), cloneMessages(committed)...),
+		Tools:    r.modelTools(s.request.Tools), MaxOutputBytes: output,
+	}
+}
+
+func (r *Runner) validatePendingContinuation(s *state, subject contract.SubjectID, pending *contract.AssistantMessage) error {
+	if pending == nil || pending.Continuation == nil {
+		return nil
+	}
+	s.mu.Lock()
+	d := &s.checkpoint.data
+	if len(d.ToolResults) == len(pending.ToolCalls) {
+		s.mu.Unlock()
+		return nil
+	}
+	req := r.modelRequest(s, s.messages, d.Step, d.Balance.Output)
+	s.mu.Unlock()
+	if policy, ok := r.contextPolicies[req.Model]; ok {
+		req.Context = &contract.ModelContextOptions{MaxOutputTokens: policy.MaxOutputTokens}
+	}
+	validator, ok := r.devices.(mesh.ContinuationValidator)
+	if !ok {
+		return contract.ErrModelContinuationChanged
+	}
+	return validator.ValidateContinuation(s.ctx, subject, req, cloneAssistant(pending))
 }
 
 func (r *Runner) modelReply(s *state, subject contract.SubjectID, req contract.ModelRequest, used map[contract.CallID]struct{}) (*contract.ModelReply, uint64) {

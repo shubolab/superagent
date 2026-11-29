@@ -38,8 +38,10 @@ type stream struct {
 	replay          []replayPart
 	hasThinking     bool
 	partial         bytes.Buffer
+	streamedInput   bool
 	toolCalls       []contract.ModelToolCall
 	ids             map[string]bool
+	priorToolIDs    map[string]bool
 	usage           tokenUsage
 }
 
@@ -54,12 +56,12 @@ type frame struct {
 	Index *uint32 `json:"index"`
 	Block *block  `json:"content_block"`
 	Delta *struct {
-		Type        string `json:"type"`
-		Text        string `json:"text"`
-		PartialJSON string `json:"partial_json"`
-		StopReason  string `json:"stop_reason"`
-		Thinking    string `json:"thinking"`
-		Signature   string `json:"signature"`
+		Type        string  `json:"type"`
+		Text        string  `json:"text"`
+		PartialJSON *string `json:"partial_json"`
+		StopReason  string  `json:"stop_reason"`
+		Thinking    string  `json:"thinking"`
+		Signature   string  `json:"signature"`
 	} `json:"delta"`
 	Usage *tokenUsage `json:"usage"`
 	Error *struct {
@@ -207,10 +209,14 @@ func (s *stream) handle(event frame) (contract.ModelEvent, error) {
 		case s.current.Type == "thinking" && event.Delta.Type == "signature_delta":
 			return contract.ModelEvent{}, s.addThinking(&s.signature, event.Delta.Signature)
 		case s.current.Type == "tool_use" && event.Delta.Type == "input_json_delta":
-			if !s.charge(len(event.Delta.PartialJSON)) {
+			if event.Delta.PartialJSON == nil {
+				return contract.ModelEvent{}, protocol
+			}
+			s.streamedInput = true
+			if !s.charge(len(*event.Delta.PartialJSON)) {
 				return contract.ModelEvent{}, contract.ErrModelOutputLimit
 			}
-			s.partial.WriteString(event.Delta.PartialJSON)
+			s.partial.WriteString(*event.Delta.PartialJSON)
 		default:
 			return contract.ModelEvent{}, protocol
 		}
@@ -220,7 +226,7 @@ func (s *stream) handle(event frame) (contract.ModelEvent, error) {
 		}
 		if s.current.Type == "tool_use" {
 			raw := json.RawMessage(s.partial.Bytes())
-			if len(raw) == 0 {
+			if !s.streamedInput {
 				raw = s.current.Input
 				if !s.charge(len(raw)) {
 					return contract.ModelEvent{}, contract.ErrModelOutputLimit
@@ -233,6 +239,7 @@ func (s *stream) handle(event frame) (contract.ModelEvent, error) {
 				CallID: contract.CallID(s.current.ID), Tool: contract.ToolRef(s.current.Name), Arguments: bytes.Clone(raw),
 			})
 			s.partial.Reset()
+			s.streamedInput = false
 		}
 		if !s.discardThinking {
 			part := replayPart{Kind: s.current.Type}
@@ -321,6 +328,9 @@ func (s *stream) finish() (contract.ModelEvent, error) {
 	}
 	var continuation *contract.ModelContinuation
 	if finish == contract.ModelFinishToolCalls && s.hasThinking {
+		if err := validateReplayIDs(s.priorToolIDs, s.toolCalls); err != nil {
+			return contract.ModelEvent{}, err
+		}
 		for _, part := range s.replay {
 			if part.Block != nil && !replayableThinking(part.Block) {
 				return contract.ModelEvent{}, contract.ErrModelResponseProtocol

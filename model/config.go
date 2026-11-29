@@ -17,6 +17,7 @@ type Event = contract.ModelEvent
 type Reply = contract.ModelReply
 type InputMeter = contract.ModelInputMeter
 type ToolCall = contract.ModelToolCall
+type AssistantMessage = contract.AssistantMessage
 
 const (
 	TextDelta       = contract.ModelTextDelta
@@ -91,4 +92,10 @@ type AdapterClient interface {
 // AdapterInputMeters is an optional capability of an adapter client.
 type AdapterInputMeters interface {
 	InputMeter(modelID string) InputMeter
+}
+
+// AdapterContinuationValidator checks a recovered tool batch before any new dispatch.
+// The check must not send a request to the model provider.
+type AdapterContinuationValidator interface {
+	ValidateContinuation(modelID string, req Request, pending *AssistantMessage) error
 }

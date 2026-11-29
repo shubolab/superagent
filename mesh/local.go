@@ -100,6 +100,22 @@ func (l *Local) Call(ctx context.Context, req MeshRequest) (MeshReply, error) {
 
 type modelSubjectKey struct{}
 
+func (l *Local) ValidateContinuation(ctx context.Context, subject contract.SubjectID, req contract.ModelRequest, pending *contract.AssistantMessage) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if subject == "" {
+		return contract.ErrAccessDenied
+	}
+	validator, ok := l.models[req.Model].(interface {
+		ValidateContinuation(contract.ModelRequest, *contract.AssistantMessage) error
+	})
+	if !ok {
+		return contract.ErrModelContinuationChanged
+	}
+	return validator.ValidateContinuation(req, pending)
+}
+
 func (l *Local) OpenStream(ctx context.Context, req MeshRequest) (MeshStream, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

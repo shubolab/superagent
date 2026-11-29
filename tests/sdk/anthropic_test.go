@@ -120,7 +120,7 @@ func TestAnthropicHTTPToolRoundTrip(t *testing.T) {
 			firstRequest <- body
 			messageStart(w)
 			wireText(w, 0, "查找")
-			wireTool(w, `{"path":"docs/`, `health.txt","query":"status"}`)
+			wireTool(w, "", `{"path":"docs/`, `health.txt","query":"status"}`)
 			sse(w, "message_delta", `,"delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":11}`)
 			w.(http.Flusher).Flush()
 			select {
@@ -261,6 +261,53 @@ func TestAnthropicHTTPIncompleteOrRejected(t *testing.T) {
 			if res.Stop == nil || res.Stop.Code != tc.stop || len(res.Messages) != 1 ||
 				requests.Load() != 1 || f.hits.Load() != 0 {
 				t.Fatalf("stop = %+v, attempts %d, tools %d, messages %d", res.Stop, requests.Load(), f.hits.Load(), len(res.Messages))
+			}
+		})
+	}
+}
+
+func TestAnthropicInvalidToolInputDoesNotInvoke(t *testing.T) {
+	for _, delta := range []struct {
+		name, fields string
+	}{
+		{"missing", ``},
+		{"null", `,"partial_json":null`},
+		{"empty only", `,"partial_json":""`},
+		{"not an object", `,"partial_json":"[1]"`},
+	} {
+		t.Run(delta.name, func(t *testing.T) {
+			ctx := hostContext(t, "alice")
+			var requests, invoked atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				messageStart(w)
+				sse(w, "content_block_start", `,"index":0,"content_block":{"type":"tool_use","name":"probe","id":"fixture","input":{}}`)
+				sse(w, "content_block_delta", `,"index":0,"delta":{"type":"input_json_delta"`+delta.fields+`}`)
+				sse(w, "content_block_stop", `,"index":0`)
+				messageFinal(w, "tool_use")
+			}))
+			defer server.Close()
+			cfg := hostConfig(nil)
+			cfg.LocalModels = factoryAnthropic(t, ctx, server.URL, "fixture-model", "test-key").LocalModels()
+			runner := cfg.LocalRunners["main"]
+			runner.AllowedTools = map[superagent.SubjectID]map[superagent.ToolRef]superagent.ToolPermission{"alice": {"probe": {}}}
+			runner.DefaultBudget.MaxToolRequests = pointer(uint64(1))
+			runner.BudgetCaps = runner.DefaultBudget
+			cfg.LocalRunners["main"] = runner
+			cfg.LocalTools = map[superagent.ToolRef]superagent.LocalToolBinding{"probe": {
+				Spec: superagent.ToolSpec{InputSchema: json.RawMessage(`{"type":"object"}`), Limits: superagent.ToolLimits{MaxResultBytes: 512}},
+				Tool: toolFunc(func(_ context.Context, req superagent.ToolRequest) (superagent.ToolResult, error) {
+					invoked.Add(1)
+					return superagent.ToolResult{RunID: req.RunID, CallID: req.CallID, State: superagent.ToolExecutionKnown,
+						Completion: &superagent.ToolCompletion{Outcome: superagent.ToolSucceeded, Content: "called"}}, nil
+				}),
+			}}
+			req := request("invalid-tool-delta")
+			req.Tools = []superagent.ToolRef{"probe"}
+			run := start(t, ctx, newClient(t, cfg), req)
+			got := wait(t, ctx, run, superagent.Failed)
+			if got.Stop == nil || got.Stop.Code != superagent.StopModelProtocol || len(got.Messages) != 1 || invoked.Load() != 0 || requests.Load() != 1 {
+				t.Fatalf("invalid delta: stop %+v, messages %d, tools %d, requests %d", got.Stop, len(got.Messages), invoked.Load(), requests.Load())
 			}
 		})
 	}

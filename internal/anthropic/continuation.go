@@ -18,6 +18,36 @@ func (c *Client) continuationBinding(id contract.RunID, prefix []byte) string {
 	return contract.InputDigest(c.endpoint, string(id), prefix)
 }
 
+func (c *Client) matchesContinuation(pending *contract.ModelContinuation, id contract.RunID, prefix []byte) bool {
+	return !c.discardThinking && pending.RunID == id && pending.Binding == c.continuationBinding(id, prefix)
+}
+
+// ValidateContinuation checks a recovered tool batch without making a provider request.
+func (c *Client) ValidateContinuation(modelID string, req contract.ModelRequest, pending *contract.AssistantMessage) error {
+	if pending == nil || pending.Continuation == nil {
+		return contract.ErrInvalidRequest
+	}
+	prefix, err := c.encode(modelID, req)
+	if err != nil {
+		return err
+	}
+	if !c.matchesContinuation(pending.Continuation, req.RunID, prefix.body) {
+		return contract.ErrModelContinuationChanged
+	}
+	if err := validateReplayIDs(prefix.toolIDs, pending.ToolCalls); err != nil {
+		return err
+	}
+	calls := make([]block, 0, len(pending.ToolCalls))
+	for _, call := range pending.ToolCalls {
+		if !providerName(string(call.Tool)) || !contract.JSONObject(call.Arguments) {
+			return contract.ErrModelResponseProtocol
+		}
+		calls = append(calls, block{Type: "tool_use", ID: originalID(call.CallID), Name: string(call.Tool), Input: call.Arguments})
+	}
+	_, err = replayBlocks(pending.Continuation.Data, pending.Text, calls)
+	return err
+}
+
 func replayBlocks(data json.RawMessage, text string, calls []block) ([]block, error) {
 	invalid := contract.ErrModelResponseProtocol
 	var layout []replayPart
@@ -32,7 +62,9 @@ func replayBlocks(data json.RawMessage, text string, calls []block) ([]block, er
 			if part.Block != nil || part.End < start || part.End > len(text) || !utf8.ValidString(text[start:part.End]) {
 				return nil, invalid
 			}
-			blocks = append(blocks, block{Type: "text", Text: text[start:part.End]})
+			if part.End > start {
+				blocks = append(blocks, block{Type: "text", Text: text[start:part.End]})
+			}
 			start = part.End
 		case "tool_use":
 			if part.Block != nil || tool == len(calls) {
@@ -53,6 +85,18 @@ func replayBlocks(data json.RawMessage, text string, calls []block) ([]block, er
 		return nil, invalid
 	}
 	return blocks, nil
+}
+
+func validateReplayIDs(prior map[string]bool, calls []contract.ModelToolCall) error {
+	seen := make(map[string]bool, len(calls))
+	for _, call := range calls {
+		id := originalID(call.CallID)
+		if !providerName(id) || prior[id] || seen[id] {
+			return contract.ErrModelResponseProtocol
+		}
+		seen[id] = true
+	}
+	return nil
 }
 
 func replayableThinking(b *block) bool {
