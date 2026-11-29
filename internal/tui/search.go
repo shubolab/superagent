@@ -3,26 +3,11 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode"
 
 	sdk "github.com/shubolab/superagent"
 )
-
-func (op *operation) updateTool(tool sdk.ToolEvent) {
-	if tool.CallID == "" {
-		return
-	}
-	index := slices.IndexFunc(op.tools, func(existing sdk.ToolEvent) bool { return existing.CallID == tool.CallID })
-	if index >= 0 {
-		op.tools[index] = tool
-	} else if len(op.tools) < maxViewLines {
-		op.tools = append(op.tools, tool)
-	} else {
-		op.truncated = true
-	}
-}
 
 func toolEventLine(event sdk.ToolEvent) string {
 	label := toolLabel(event.Tool, event.CallID)

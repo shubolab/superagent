@@ -113,10 +113,7 @@ func TestPTYCancelAdmissionRace(t *testing.T) {
 			r.send("\x1b")
 			r.expect("[乙 · 取消中]")
 			close(staleGate)
-			afterStale := r.expect("[乙 · 取消中]")
-			if strings.Contains(afterStale, "排队中") {
-				t.Fatalf("late queue event reverted cancellation: %q", afterStale)
-			}
+			afterCancel := r.next
 			close(receiptGate)
 			if lost {
 				r.expect("[乙 · 受理待核对]")
@@ -128,6 +125,12 @@ func TestPTYCancelAdmissionRace(t *testing.T) {
 			r.expect("[甲 · 已完成]")
 			close(cancelGate)
 			r.expect("[甲 · 已完成]", "乙 · 已取消")
+			r.screens.mu.Lock()
+			lateFrames := strings.Join(r.screens.frames[afterCancel:r.next], "\n")
+			r.screens.mu.Unlock()
+			if strings.Contains(lateFrames, "乙 · 排队中") {
+				t.Fatal("late queue event reverted cancellation")
+			}
 			if r.audit.count("start", b.request.RunID) != 1 || r.audit.count("cancel", b.request.RunID) != 1 ||
 				r.audit.count("cancel", a.request.RunID) != 0 {
 				t.Fatal("late admission started or cancelled the wrong operation")

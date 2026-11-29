@@ -189,7 +189,7 @@ func (f restartFixture) assemble(t *testing.T) *app {
 		// The same measurement barrier as "hold" lets the parent stop the process well before the deadline.
 		request.Budget.Timeout = ptr(3 * time.Second)
 	}
-	a, err := open(t.Context(), Config{Client: client, Sessions: [2]sdk.SessionID{"甲", "乙"}, Store: restartStore(f.root), Request: request})
+	a, err := open(t.Context(), Config{Client: client, Sessions: []sdk.SessionID{"甲", "乙"}, Store: restartStore(f.root), Request: request})
 	if err != nil {
 		t.Fatal(err)
 	}

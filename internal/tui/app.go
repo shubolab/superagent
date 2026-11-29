@@ -1,4 +1,4 @@
-// Package tui presents two SDK sessions in a local terminal.
+// Package tui presents local SDK conversations in a terminal.
 package tui
 
 import (
@@ -7,16 +7,19 @@ import (
 	"io"
 	"strings"
 	"time"
-	"unicode"
 
 	sdk "github.com/shubolab/superagent"
+	files "github.com/shubolab/superagent/internal/session"
 )
 
 type Config struct {
-	Client   *sdk.Client
-	Sessions [2]sdk.SessionID
-	Store    sdk.SessionConfig
-	Request  sdk.StartRequest
+	Client       *sdk.Client
+	Sessions     []sdk.SessionID // Explicit sessions to open at startup.
+	ListSessions func(context.Context) ([]files.Summary, error)
+	Store        sdk.SessionConfig
+	Request      sdk.StartRequest
+	ModelID      string
+	Workspace    string
 }
 
 type services struct {
@@ -34,19 +37,27 @@ type app struct {
 	services services
 	ctx      context.Context
 	inbox    chan notification
-	views    [2]view
+	views    []*view
 	selected int
 	exiting  bool
-	unsent   [2]bool
+	color    bool
+	picker   *sessionPicker
 }
 
 type view struct {
-	session *sdk.Session
-	draft   []rune
-	history []string
-	status  string
-	ready   bool
-	op      *operation
+	id         sdk.SessionID
+	title      string
+	updated    time.Time
+	session    *sdk.Session
+	draft      composer
+	scroll     viewport
+	history    []string
+	status     string
+	ready      bool
+	creating   bool
+	sendOnLoad bool
+	unsent     bool
+	op         *operation
 }
 
 type operation struct {
@@ -65,11 +76,10 @@ type operation struct {
 	terminal        *sdk.Result
 	finalLines      []string
 	seq             uint64
-	preview         []preview
+	preview         []activityEntry
 	previewBytes    int
 	truncated       bool
 	interrupted     bool
-	tools           []sdk.ToolEvent
 }
 
 type target struct {
@@ -95,7 +105,7 @@ type saveReply struct {
 type cancelReply struct{ err error }
 
 func open(ctx context.Context, cfg Config) (*app, error) {
-	if cfg.Client == nil || cfg.Sessions[0] == "" || cfg.Sessions[1] == "" || cfg.Sessions[0] == cfg.Sessions[1] || cfg.Request.Model == "" {
+	if cfg.Client == nil || cfg.Request.Model == "" {
 		return nil, sdk.ErrInvalidConfiguration
 	}
 	a := &app{
@@ -107,54 +117,94 @@ func open(ctx context.Context, cfg Config) (*app, error) {
 			commit: (*sdk.Session).CommitPendingResult,
 		},
 	}
-	for i := range a.views {
-		a.views[i].status = "读取中"
+	for _, id := range cfg.Sessions {
+		if id == "" || a.viewIndex(id) >= 0 {
+			return nil, sdk.ErrInvalidConfiguration
+		}
+		a.views = append(a.views, &view{id: id, title: string(id), status: "读取中"})
+	}
+	if len(a.views) == 0 {
+		a.newSession()
 	}
 	return a, nil
 }
 
-func (a *app) key(key rune) {
-	v := &a.views[a.selected]
-	switch key {
-	case '\t':
-		a.selected = 1 - a.selected
-	case '\r', '\n':
-		a.submit(v)
-	case '\x1b':
-		a.stop(v)
-	case '\b', '\x7f':
-		if v.ready && len(v.draft) > 0 && v.op == nil {
-			v.draft = v.draft[:len(v.draft)-1]
+func (a *app) key(key keyEvent) {
+	if a.picker != nil {
+		a.pickerKey(key)
+		return
+	}
+	v := a.views[a.selected]
+	switch key.kind {
+	case switchSession:
+		if len(a.cfg.Sessions) > 1 && a.selected < len(a.cfg.Sessions) {
+			a.selected = (a.selected + 1) % len(a.cfg.Sessions)
+		} else {
+			a.openPicker()
 		}
+	case newSession:
+		a.newSession()
+	case listSessions:
+		a.openPicker()
+	case submit:
+		if v.ready && v.op == nil {
+			switch strings.TrimSpace(v.draft.text()) {
+			case "/new":
+				v.draft = composer{}
+				a.newSession()
+				return
+			case "/sessions":
+				v.draft = composer{}
+				a.openPicker()
+				return
+			}
+		}
+		a.submit(a.selected)
+	case cancelRun:
+		v.sendOnLoad = false
+		a.stop(v)
+	case pageUp, pageDown, followLatest:
+		v.scroll.move(key.kind)
 	default:
-		if v.ready && v.op == nil && len(v.draft) < 4096 && unicode.IsPrint(key) {
-			v.draft = append(v.draft, key)
+		if v.ready && v.op == nil {
+			v.draft.edit(key)
 		}
 	}
 }
 
-func (a *app) submit(v *view) {
+func (a *app) submit(index int) {
+	v := a.views[index]
 	if !v.ready {
 		return
 	}
 	if v.op != nil {
 		switch {
 		case v.op.saveReady && !v.op.saving && v.status == "待保存":
-			a.save(target{a.selected, v.op.id}, v)
+			a.save(target{index, v.op.id}, v)
 		case v.status == "可继续" || v.status == "原进程占用":
 			a.resume(v)
 		}
 		return
 	}
-	input := string(v.draft)
+	input := v.draft.text()
 	if strings.TrimSpace(input) == "" {
 		return
 	}
+	if v.session == nil {
+		v.ready, v.creating, v.sendOnLoad, v.status = false, true, true, "创建中"
+		go a.loadSession(index, v.id)
+		return
+	}
+	if v.title == "" {
+		v.title = conversationTitle(input)
+	}
+	v.updated = time.Now()
 	ctx, cancel := context.WithCancel(a.ctx)
 	id := v.session.NewRunID()
 	v.op = &operation{id: id, input: input, startCancel: cancel}
-	v.draft, v.status = nil, "启动中"
-	target := target{a.selected, id}
+	v.draft, v.status = composer{}, "启动中"
+	v.scroll.pinned = false
+	target := target{index, id}
 	session := v.session
 	req := a.cfg.Request
 	req.ID, req.Input = id, sdk.UserMessage{Text: input}
@@ -198,17 +248,32 @@ func (a *app) post(target target, value any) bool {
 }
 
 func (a *app) apply(n notification) {
-	v := &a.views[n.index]
+	if reply, ok := n.value.(sessionListReply); ok {
+		if a.picker == reply.picker {
+			a.picker.loading, a.picker.err, a.picker.saved = false, reply.err, reply.saved
+		}
+		return
+	}
+	v := a.views[n.index]
 	switch value := n.value.(type) {
 	case historyReply:
 		if value.err != nil {
 			v.status = "历史不可用"
+			if v.creating {
+				v.ready, v.status = true, "创建失败"
+			}
+			v.creating, v.sendOnLoad = false, false
 		} else {
 			v.session, v.history, v.status = value.session, value.lines, "核对中"
 		}
 		return
 	case pendingReply:
+		send := v.sendOnLoad
+		v.creating, v.sendOnLoad = false, false
 		a.showPending(n.index, v, value)
+		if send && !a.exiting && v.op == nil {
+			a.submit(n.index)
+		}
 		return
 	}
 	op := v.op
@@ -296,9 +361,10 @@ func (a *app) admission(target target, v *view, update sdk.StartUpdate) {
 			a.checkAdmission(target, v)
 			return
 		}
-		v.draft, v.op = []rune(op.input), nil
+		v.draft.replace(op.input)
+		v.op = nil
 		if a.exiting && errors.Is(update.Err, context.Canceled) {
-			a.unsent[target.index] = true
+			v.unsent = true
 		}
 		switch {
 		case errors.Is(update.Err, sdk.ErrScheduleQueueFull):
@@ -406,7 +472,7 @@ func (a *app) finish(target target, v *view, reply waitReply) {
 	op.terminal = &reply.result
 	op.saveReady = true
 	op.finalLines = withRunOutcome(messageLines(reply.result.Messages), reply.result.Outcome, reply.result.Stop)
-	op.preview, op.interrupted, op.truncated, op.tools = nil, false, false, nil
+	op.preview, op.interrupted, op.truncated = nil, false, false
 	if op.observeCancel != nil {
 		op.observeCancel()
 	}

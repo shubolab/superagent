@@ -15,7 +15,7 @@ import (
 	"github.com/shubolab/superagent/internal/durable"
 )
 
-func (p *restartProcess) ready() { p.expect("[甲 · 空闲]", "乙 · 空闲") }
+func (p *restartProcess) ready() { p.expect("[甲]", "    乙\r\n") }
 
 func TestTUIRestartHistory(t *testing.T) {
 	root := t.TempDir()
@@ -30,9 +30,9 @@ func TestTUIRestartHistory(t *testing.T) {
 	old.stop(false)
 
 	reopened := startRestartProcess(t, root, "")
-	onlyRestartHistory(t, reopened.expect("[甲 · 空闲]", "乙 · 空闲", "你 · first-a", "助手 · answer-first-a"), "first-b")
+	onlyRestartHistory(t, reopened.expect("[甲]", "    乙\r\n", "你 · first-a", "助手 · answer-first-a"), "first-b")
 	reopened.send("\t")
-	onlyRestartHistory(t, reopened.expect("[乙 · 空闲]", "你 · first-b", "助手 · answer-first-b"), "first-a")
+	onlyRestartHistory(t, reopened.expect("[乙]", "你 · first-b", "助手 · answer-first-b"), "first-a")
 	checkRestartCount(t, root, "model", "", 2)
 	reopened.send("second-b\r")
 	reopened.expect("[乙 · 已完成]", "助手 · answer-second-b")
@@ -72,7 +72,7 @@ func TestTUIRestartHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken := startRestartProcess(t, root, "")
-	broken.expect("[甲 · 历史不可用]", "乙 · 空闲")
+	broken.expect("[甲 · 历史不可用]", "    乙\r\n")
 	broken.send("\tthird-b\r")
 	broken.expect("[乙 · 已完成]", "助手 · answer-third-b")
 	checkRestartIndex(t, root, "乙", 3, "")
@@ -100,7 +100,7 @@ func TestTUIRestartOriginalReceipt(t *testing.T) {
 	old.stop(true)
 
 	reopened := startRestartProcess(t, root, "")
-	frame := reopened.expect("[甲 · 可继续]", "乙 · 空闲", "RunID "+string(id), "Enter 继续原 Run")
+	frame := reopened.expect("[甲 · 可继续]", "    乙\r\n", "RunID "+string(id), "Enter 继续原 Run")
 	onlyRestartHistory(t, frame, "old-preview")
 	checkRestartCount(t, root, "model", id, 1)
 	checkRestartCount(t, root, "query", id, 0)
@@ -153,7 +153,7 @@ func TestTUIRestartTerminalSave(t *testing.T) {
 			}
 			reopened := startRestartProcess(t, root, mode)
 			if source == "sealed" {
-				reopened.expect("[甲 · 待保存]", "乙 · 空闲", "RunID "+string(id), "Enter 重试保存")
+				reopened.expect("[甲 · 待保存]", "    乙\r\n", "RunID "+string(id), "Enter 重试保存")
 				checkRestartIndex(t, root, "甲", 0, id)
 				reopened.send("\tindependent-b\r")
 				reopened.expect("[乙 · 已完成]", "助手 · answer-independent-b", "甲 · 待保存")
@@ -167,7 +167,7 @@ func TestTUIRestartTerminalSave(t *testing.T) {
 			reopened.stop(false)
 
 			again := startRestartProcess(t, root, "")
-			frame := again.expect("[甲 · 空闲]", "乙 · 空闲", "助手 · answer-terminal-a")
+			frame := again.expect("[甲]", "    乙\r\n", "助手 · answer-terminal-a")
 			if strings.Count(frame, "answer-terminal-a") != 1 || checkRestartIndex(t, root, "甲", 1, "").Receipts[0] != receipt {
 				t.Fatal("history was duplicated or replaced")
 			}
@@ -205,9 +205,9 @@ func TestTUIRestartPureQueue(t *testing.T) {
 			}
 
 			reopened := startRestartProcess(t, root, "")
-			reopened.expect("[甲 · 可继续]", "乙 · 空闲", "RunID "+string(aID))
+			reopened.expect("[甲 · 可继续]", "    乙\r\n", "RunID "+string(aID))
 			reopened.send("\t")
-			onlyRestartHistory(t, reopened.expect("[乙 · 空闲]", "> "), "queue-b")
+			onlyRestartHistory(t, reopened.expect("[乙]", "> "), "queue-b")
 			checkRestartIndex(t, root, "甲", 0, aID)
 			checkRestartIndex(t, root, "乙", 0, "")
 			checkRestartCount(t, root, "model", "", 0)
@@ -250,9 +250,9 @@ func TestTUIRestartAdmissionBoundary(t *testing.T) {
 			reopened := startRestartProcess(t, root, "")
 			switch mode {
 			case "reserved":
-				reopened.expect("[甲 · 空闲]", "乙 · 空闲", "answer-seed-a")
+				reopened.expect("[甲]", "    乙\r\n", "answer-seed-a")
 				reopened.send("\t")
-				reopened.expect("[乙 · 空闲]", "> grant-b")
+				reopened.expect("[乙]", "> grant-b")
 				checkRestartIndex(t, root, "乙", 0, "")
 			case "admitted":
 				reopened.expect("乙 · 可继续")
@@ -292,7 +292,7 @@ func TestTUIRestartRecoveryGate(t *testing.T) {
 				source = "deadline"
 			}
 			old := startRestartProcess(t, root, source)
-			old.expect("[甲 · 空闲]", "乙 · 空闲", "助手 · answer-prior-a")
+			old.expect("[甲]", "    乙\r\n", "助手 · answer-prior-a")
 			old.send(input + "\r")
 			id := awaitRestartEvent(t, root, barrier, "").ID
 			checkRestartIndex(t, root, "甲", 1, id)
@@ -334,7 +334,7 @@ func TestTUIRestartRecoveryGate(t *testing.T) {
 			if mode == "live" || mode == "deadline" || mode == "stopped" {
 				status = "可继续"
 			}
-			reopened.expect("[甲 · "+status+"]", "乙 · 空闲", "助手 · answer-prior-a", "RunID "+string(id))
+			reopened.expect("[甲 · "+status+"]", "    乙\r\n", "助手 · answer-prior-a", "RunID "+string(id))
 			baseline := 0
 			if mode == "expired" {
 				baseline = 1
@@ -356,6 +356,9 @@ func TestTUIRestartRecoveryGate(t *testing.T) {
 					t.Fatalf("incorrect recovered terminal: %+v", checkpoint)
 				}
 			default:
+				reopened.send("\t")
+				reopened.expect("[乙]")
+				reopened.send("\t")
 				reopened.expect("[甲 · 待核对]", "RunID "+string(id))
 			}
 			reopened.send("\tgate-b\r")

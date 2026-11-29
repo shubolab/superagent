@@ -87,11 +87,7 @@ func Open(ctx context.Context, cfg Config, scope Scope) (*Store, error) {
 	if err := durable.Directory(cfg.Directory); err != nil {
 		return nil, storageError(err)
 	}
-	key, err := durable.Digest([2]string{string(scope.Subject), scope.Session})
-	if err != nil {
-		return nil, storageError(err)
-	}
-	s := &Store{cfg: cfg, scope: scope, indexPath: filepath.Join(cfg.Directory, key+".session"), namespace: Namespace(scope)}
+	s := &Store{cfg: cfg, scope: scope, indexPath: filepath.Join(cfg.Directory, indexKey(scope)+".session"), namespace: Namespace(scope)}
 	lock, err := s.Lock(ctx)
 	if err != nil {
 		return nil, err
@@ -114,6 +110,11 @@ func Open(ctx context.Context, cfg Config, scope Scope) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+func indexKey(scope Scope) string {
+	key, _ := durable.Digest([2]string{string(scope.Subject), scope.Session})
+	return key
 }
 
 func Namespace(scope Scope) string {

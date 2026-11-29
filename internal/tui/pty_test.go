@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -163,7 +164,7 @@ func newRig(t *testing.T, active, queued int, queueWait time.Duration) *rig {
 		t.Fatal(err)
 	}
 	a, err := open(ctx, Config{
-		Client: client, Sessions: [2]sdk.SessionID{"甲", "乙"},
+		Client: client, Sessions: []sdk.SessionID{"甲", "乙"},
 		Store:   sdk.SessionConfig{Directory: filepath.Join(root, "sessions"), MaxTurns: 24, MaxHistoryBytes: 8192},
 		Request: sdk.StartRequest{Model: "model", Tools: []sdk.ToolRef{"slow"}},
 	})
@@ -205,8 +206,10 @@ func newRig(t *testing.T, active, queued int, queueWait time.Duration) *rig {
 
 func ptr[T any](value T) *T { return &value }
 
-const frameStart = "\x1b[H\x1b[2J"
-const frameEnd = "Ctrl+D 退出"
+const frameStart = "\x1b[?2026h\x1b[?25l\x1b[H"
+const frameEnd = "\x1b[?2026l"
+
+var frameStyles = regexp.MustCompile(`\x1b\[[0-9;]+m`)
 
 type screenLog struct {
 	mu     sync.Mutex
@@ -279,7 +282,7 @@ func (r *rig) launch() {
 		_ = master.Close()
 		_ = slave.Close()
 	})
-	r.expect("[甲 · 空闲]", "乙 · 空闲")
+	r.expect("[甲]", "    乙\r\n")
 }
 
 func (r *rig) send(keys string) {
@@ -297,9 +300,10 @@ func (r *rig) expect(parts ...string) string {
 		var latest string
 		for ; r.next < len(log.frames); r.next++ {
 			frame := log.frames[r.next]
+			visible := frameStyles.ReplaceAllString(frame, "")
 			match := true
 			for _, part := range parts {
-				match = match && strings.Contains(frame, part)
+				match = match && strings.Contains(visible, part)
 			}
 			if match {
 				r.next++

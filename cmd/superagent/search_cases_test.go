@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -30,6 +31,7 @@ func TestSearchAcceptance(t *testing.T) {
 		{"signal-exit", commandSignalExit},
 		{"model-binding", commandRecoveryModelBinding},
 		{"gateway-thinking", commandGatewayThinking},
+		{"session-navigation", commandSessionNavigation},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, binary) })
@@ -38,7 +40,7 @@ func TestSearchAcceptance(t *testing.T) {
 
 func commandSignalExit(t *testing.T, binary string) {
 	s := newSearchCase(t, binary)
-	old := s.startArgs("", []string{"-model", "loopback-search", "-state-dir", s.state, "-parallel", "1"})
+	old := s.startPair("", []string{"-model", "loopback-search", "-state-dir", s.state, "-parallel", "1"})
 	old.ready()
 	old.send("hold-a\r")
 	s.wire.next("hold-a")
@@ -55,7 +57,7 @@ func commandSignalExit(t *testing.T, binary string) {
 		t.Fatalf("SIGTERM did not confirm queue withdrawal: %v, %q", err, old.tail)
 	}
 	reopened := s.start("", "")
-	reopened.expect("[甲 · 可继续]", "乙 · 空闲", "RunID "+string(id))
+	reopened.expect("[甲 · 可继续]", "    乙\r\n", "RunID "+string(id))
 	s.index("甲", 0, id)
 	s.index("乙", 0, "")
 	s.wire.count("", 1)
@@ -76,8 +78,8 @@ func commandRecoveryModelBinding(t *testing.T, binary string) {
 	id := idx.Pending.Request.ID
 	old.stop(true)
 
-	changed := s.startArgs("", []string{"-model", "different-model", "-state-dir", s.state})
-	changed.expect("[甲 · 待核对]", "乙 · 空闲", "RunID "+string(id))
+	changed := s.startPair("", []string{"-model", "different-model", "-state-dir", s.state})
+	changed.expect("[甲 · 待核对]", "    乙\r\n", "RunID "+string(id))
 	changed.send("\r\tnew-session\r")
 	s.wire.next("new-session").answer("new-model-ready")
 	changed.expect("[乙 · 已完成]", "new-model-ready")
@@ -93,7 +95,7 @@ func commandRecoveryModelBinding(t *testing.T, binary string) {
 
 func commandGatewayThinking(t *testing.T, binary string) {
 	s := newSearchCase(t, binary)
-	cli := s.startArgs("", []string{"-model", "loopback-search", "-state-dir", s.state, "-discard-thinking"})
+	cli := s.startPair("", []string{"-model", "loopback-search", "-state-dir", s.state, "-discard-thinking"})
 	cli.ready()
 	cli.send("check-status\r")
 	thinking := wireEvent("content_block_start", map[string]any{"index": 0, "content_block": map[string]any{
@@ -110,6 +112,12 @@ func commandGatewayThinking(t *testing.T, binary string) {
 
 func searchCommandWorkspace(t *testing.T, binary string) {
 	s := newSearchCase(t, binary)
+	named := s.startArgs("", []string{"-model", "loopback-search", "-state-dir", s.state, "-session-a", "计划", "-session-b", "笔记"})
+	named.expect("[计划]    笔记\r\n")
+	named.send("\t")
+	named.expect("计划    [笔记]\r\n")
+	named.stop(false)
+
 	plain := s.start("", "")
 	plain.ready()
 	plain.send("legacy\r")
@@ -130,7 +138,7 @@ func searchCommandWorkspace(t *testing.T, binary string) {
 	plain.stop(true)
 
 	search := s.start(s.workspace, "")
-	search.expect("[甲 · 可继续]", "legacy-answer", "RunID "+string(pending), "乙 · 空闲")
+	search.expect("[甲 · 可继续]", "legacy-answer", "RunID "+string(pending), "    乙\r\n")
 	search.send("\r")
 	search.expect("[甲 · 运行失败]", "legacy-answer")
 	resolved := s.index("甲", 2, "")
@@ -222,7 +230,7 @@ func searchTwoSteps(t *testing.T, binary string) {
 		t.Fatal("tool dispatched before ModelCompleted")
 	}
 	app.send("\t")
-	app.expect("[乙 · 空闲]")
+	app.expect("[乙]")
 	release()
 	next := s.wire.next("find-a")
 	report := next.report(t, "a1")
@@ -237,7 +245,7 @@ func searchTwoSteps(t *testing.T, binary string) {
 		t.Fatalf("duplicated tool entry: %s", frame)
 	}
 	app.send("\t")
-	rejectFrame(t, app.expect("[乙 · 空闲]"), "工具 · search")
+	rejectFrame(t, app.expect("[乙]"), "工具 · search")
 	s.index("乙", 0, "")
 	id := s.index("甲", 1, "").Receipts[0].RunID
 	_, original := s.receipt("a1")
@@ -247,13 +255,15 @@ func searchTwoSteps(t *testing.T, binary string) {
 	verifyRun(t, s.checkpoint(id), id, sdk.Succeeded, 2)
 	app.stop(false)
 	reopened := s.start(s.workspace, "")
-	reopened.expect("[甲 · 空闲]", "完整 · 1 命中 · 13 字节", "第 1 行 · status=ready")
+	reopened.expect("[甲]", "完整 · 1 命中 · 13 字节", "第 1 行 · status=ready")
 	reopened.stop(false)
 	s.wire.count("find-a", 2)
 	t.Logf("RunID=%s CallID=%s step=2 model=2 receipt=1 scan=13 history=v1", id, original.Key.CallID)
 }
 
 func searchLimits(t *testing.T, binary string) {
+	t.Setenv("NO_COLOR", "1")
+	frameTail := regexp.MustCompile(`\x1b\[[0-9]+;[0-9]+H\x1b\[\?25h\x1b\[\?2026l$`)
 	for _, tc := range []struct {
 		name    string
 		size    int
@@ -299,7 +309,7 @@ func searchLimits(t *testing.T, binary string) {
 			}
 			// The frame intentionally includes fixed terminal controls. Check only
 			// the content projection for controls supplied by file data.
-			body, _, _ := strings.Cut(frame, "\x1b7")
+			body := strings.ReplaceAll(frameTail.ReplaceAllString(frame, ""), "\x1b[2K", "")
 			rejectFrame(t, body, "\x1b")
 			if tc.reason != "" {
 				rejectFrame(t, frame, "完整 · 0 命中")
@@ -368,7 +378,7 @@ func searchRunBudget(t *testing.T, binary string) {
 	}
 	app.stop(false)
 	reopened := s.start(s.workspace, "")
-	reopened.expect("[甲 · 空闲]", "Run · 预算已用尽", "部分覆盖 · 扫描上限")
+	reopened.expect("[甲]", "Run · 预算已用尽", "部分覆盖 · 扫描上限")
 	reopened.stop(false)
 	s.wire.count("budget-a", 2)
 	s.wire.count("b-can-run", 1)

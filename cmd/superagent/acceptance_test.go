@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -23,8 +24,10 @@ import (
 	"github.com/shubolab/superagent/internal/session"
 )
 
-const frameStart = "\x1b[H\x1b[2J"
-const frameEnd = "Ctrl+D 退出"
+const frameStart = "\x1b[?2026h\x1b[?25l\x1b[H"
+const frameEnd = "\x1b[?2026l"
+
+var frameStyles = regexp.MustCompile(`\x1b\[[0-9;]+m`)
 
 type cliProcess struct {
 	t       *testing.T
@@ -91,9 +94,10 @@ func (p *cliProcess) expect(parts ...string) string {
 		p.mu.Lock()
 		for ; p.next < len(p.frames); p.next++ {
 			frame := p.frames[p.next]
+			visible := frameStyles.ReplaceAllString(frame, "")
 			match := true
 			for _, part := range parts {
-				match = match && strings.Contains(frame, part)
+				match = match && strings.Contains(visible, part)
 			}
 			if match {
 				p.next++
@@ -115,7 +119,7 @@ func (p *cliProcess) expect(parts ...string) string {
 
 func (p *cliProcess) ready() {
 	p.t.Helper()
-	p.expect("[甲 · 空闲]", "乙 · 空闲")
+	p.expect("[甲]", "    乙\r\n")
 }
 
 func (p *cliProcess) stop(force bool) {
@@ -197,7 +201,12 @@ func (s *searchCase) start(workspace, fault string) *cliProcess {
 	if workspace != "" {
 		args = append(args, "-workspace", workspace)
 	}
-	return s.startArgs(fault, args)
+	return s.startPair(fault, args)
+}
+
+func (s *searchCase) startPair(fault string, args []string) *cliProcess {
+	s.t.Helper()
+	return s.startArgs(fault, append(args, "-session-a", "甲", "-session-b", "乙"))
 }
 
 func (s *searchCase) startArgs(fault string, args []string) *cliProcess {

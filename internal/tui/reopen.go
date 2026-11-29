@@ -21,8 +21,10 @@ type pendingReply struct {
 }
 
 func (a *app) loadSessions() {
-	for index, id := range a.cfg.Sessions {
-		go a.loadSession(index, id)
+	for index, v := range a.views {
+		if !v.ready {
+			go a.loadSession(index, v.id)
+		}
 	}
 }
 
@@ -66,7 +68,10 @@ func (a *app) showPending(index int, v *view, reply pendingReply) {
 	p := reply.pending
 	v.ready = true
 	if reply.cleared || (reply.err == nil && p.State == sdk.RecoveryIdle) {
-		v.status, v.draft = "空闲", []rune(p.Draft)
+		v.status = "空闲"
+		if reply.cleared {
+			v.draft.replace(p.Draft)
+		}
 		return
 	}
 	v.op = &operation{id: p.RunID, recovered: true}

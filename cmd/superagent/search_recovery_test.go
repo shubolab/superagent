@@ -21,7 +21,7 @@ func searchRecoverReceipt(t *testing.T, binary string) {
 			old, id, receiptPath, entry := s.holdOriginal("recover-a")
 			old.expect("[甲 · 运行中]", "工具 · search", "搜索中")
 			old.send("\t")
-			rejectFrame(t, old.expect("[乙 · 空闲]"), "工具 · search")
+			rejectFrame(t, old.expect("[乙]"), "工具 · search")
 			old.send("\t")
 			old.expect("[甲 · 运行中]", "搜索中")
 			before := s.checkpoint(id)
@@ -50,7 +50,7 @@ func searchRecoverReceipt(t *testing.T, binary string) {
 				child = ""
 			}
 			newApp := s.start(s.workspace, child)
-			frame := newApp.expect("[甲 · 可继续]", "RunID "+string(id), "乙 · 空闲")
+			frame := newApp.expect("[甲 · 可继续]", "RunID "+string(id), "    乙\r\n")
 			rejectFrame(t, frame, "搜索中")
 			s.wire.count("recover-a", 1)
 			s.probeCount("query", id, 0)
@@ -89,7 +89,7 @@ func searchRecoverReceipt(t *testing.T, binary string) {
 				t.Fatal("recovery committed a different Run")
 			}
 			reopened := s.start(s.workspace, "")
-			reopened.expect("[甲 · 空闲]", "continued-a")
+			reopened.expect("[甲]", "continued-a")
 			if s.checkpoint(id).Balance != after.Balance || s.index("甲", 1, "").Receipts[0] != commit {
 				t.Fatal("second restart changed the settled budget or receipt")
 			}
@@ -208,7 +208,7 @@ func checkStableSearchHistory(s *searchCase, id sdk.RunID, answer string, wireCo
 		s.t.Fatalf("lost original committed RunID: %+v", original)
 	}
 	app := s.start(s.workspace, "")
-	frame := app.expect("[甲 · 空闲]", answer, "第 1 行 · status=ready")
+	frame := app.expect("[甲]", answer, "第 1 行 · status=ready")
 	if strings.Count(frame, "工具 · search") != 1 || s.index("甲", 1, "").Receipts[0] != original {
 		s.t.Fatalf("reopening changed already saved result: %s", frame)
 	}
@@ -238,7 +238,7 @@ func searchUntrustedReceipt(t *testing.T, binary string) {
 				must(t, err)
 			}
 			app := s.start(s.workspace, "probe")
-			app.expect("[甲 · 可继续]", "RunID "+string(id), "乙 · 空闲")
+			app.expect("[甲 · 可继续]", "RunID "+string(id), "    乙\r\n")
 			s.probeCount("query", id, 0)
 			app.send("\r")
 			app.expect("[甲 · 恢复中]")
@@ -273,7 +273,7 @@ func searchUntrustedReceipt(t *testing.T, binary string) {
 			receipt := s.index("甲", 1, "").Receipts[0]
 			app.stop(false)
 			reopened := s.start(s.workspace, "")
-			frame = reopened.expect("[甲 · 空闲]", "Run · 工具结果待核对")
+			frame = reopened.expect("[甲]", "Run · 工具结果待核对")
 			rejectFrame(t, frame, "status=ready")
 			if s.index("甲", 1, "").Receipts[0] != receipt {
 				t.Fatal("unknown terminal was recommitted")
@@ -302,7 +302,7 @@ func searchUntrustedReceipt(t *testing.T, binary string) {
 		changed.send("\r")
 		changed.expect("[甲 · 待核对]", "RunID "+string(id))
 		changed.send("\t")
-		changed.expect("[乙 · 空闲]")
+		changed.expect("[乙]")
 		changed.send("changed-b\r")
 		s.wire.next("changed-b").answer("b-still-independent")
 		changed.expect("[乙 · 已完成]", "b-still-independent")

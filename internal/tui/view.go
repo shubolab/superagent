@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -12,10 +11,12 @@ import (
 
 const maxPreviewBytes = 16 << 10
 const maxViewLines = 100
+const maxHistoryLines = 600
 
-type preview struct {
+type activityEntry struct {
 	step uint32
 	text string
+	tool sdk.ToolEvent
 }
 
 func (op *operation) observe(event sdk.Event) {
@@ -34,14 +35,14 @@ func (op *operation) observe(event sdk.Event) {
 }
 
 func (op *operation) updatePreview(step uint32, text string, replace bool) {
-	index := slices.IndexFunc(op.preview, func(p preview) bool { return p.step == step })
+	index := slices.IndexFunc(op.preview, func(p activityEntry) bool { return p.tool.CallID == "" && p.step == step })
 	if index == -1 {
 		if len(op.preview) >= maxViewLines {
 			op.truncated = true
 			return
 		}
 		index = len(op.preview)
-		op.preview = append(op.preview, preview{step: step})
+		op.preview = append(op.preview, activityEntry{step: step})
 	}
 	entry := &op.preview[index]
 	if replace {
@@ -54,77 +55,18 @@ func (op *operation) updatePreview(step uint32, text string, replace bool) {
 	op.previewBytes += len(part)
 }
 
-func (a *app) frame(rows, columns int) string {
-	if rows < 6 {
-		rows = 24
+func (op *operation) updateTool(tool sdk.ToolEvent) {
+	if tool.CallID == "" {
+		return
 	}
-	var out strings.Builder
-	out.WriteString("\x1b[H\x1b[2J")
-	for i, id := range a.cfg.Sessions {
-		if i > 0 {
-			out.WriteString("   ")
-		}
-		label := fmt.Sprintf("%s · %s", plain(string(id)), a.views[i].status)
-		if i == a.selected {
-			fmt.Fprintf(&out, "[%s]", label)
-		} else {
-			out.WriteString(label)
-		}
-	}
-	out.WriteString("\r\n\r\n")
-	v := &a.views[a.selected]
-	lines := slices.Clone(v.history)
-	if op := v.op; op != nil {
-		if op.terminal != nil {
-			lines = append(lines, op.finalLines...)
-		} else {
-			if op.input != "" {
-				lines = append(lines, labeledLines("你", op.input)...)
-			}
-			for _, p := range op.preview {
-				if p.text != "" {
-					lines = append(lines, labeledLines("助手", p.text)...)
-				}
-			}
-			for _, tool := range op.tools {
-				lines = append(lines, toolEventLine(tool))
-			}
-			if op.truncated {
-				lines = append(lines, "预览已截断")
-			}
-			if op.interrupted {
-				lines = append(lines, "观察中断，等待结果")
-			}
-		}
-		if op.recovered && op.id != "" {
-			id := "RunID " + string(op.id)
-			width := max(16, columns)
-			if columns == 0 {
-				width = 80
-			}
-			for len(id) > width {
-				lines, id = append(lines, id[:width]), id[width:]
-			}
-			lines = append(lines, id)
-		}
-	}
-	visible := max(1, rows-4)
-	for _, line := range lines[max(0, len(lines)-visible):] {
-		out.WriteString(line)
-		out.WriteString("\r\n")
-	}
-	out.WriteString("> ")
-	out.WriteString(plain(string(v.draft)))
-	out.WriteString("\x1b7\r\n")
-	if v.status == "待保存" {
-		out.WriteString("Tab 切换   Enter 重试保存   Ctrl+D 退出")
-	} else if v.status == "可继续" || v.status == "原进程占用" {
-		out.WriteString("Tab 切换   Enter 继续原 Run   Ctrl+D 退出")
+	index := slices.IndexFunc(op.preview, func(entry activityEntry) bool { return entry.tool.CallID == tool.CallID })
+	if index >= 0 {
+		op.preview[index].tool = tool
+	} else if len(op.preview) < maxViewLines {
+		op.preview = append(op.preview, activityEntry{tool: tool})
 	} else {
-		out.WriteString("Tab 切换   Enter 发送   Esc 取消当前   Ctrl+D 退出")
+		op.truncated = true
 	}
-	out.WriteString("\x1b8")
-	return out.String()
 }
 
 func messageLines(messages []sdk.Message) []string {
@@ -164,13 +106,13 @@ func labeledLines(label, text string) []string {
 }
 
 func historyTail(history, delta []string) []string {
-	keep := max(0, maxViewLines-len(delta))
-	return slices.Concat(history[max(0, len(history)-keep):], delta[max(0, len(delta)-maxViewLines):])
+	keep := max(0, maxHistoryLines-len(delta))
+	return slices.Concat(history[max(0, len(history)-keep):], delta[max(0, len(delta)-maxHistoryLines):])
 }
 
 func plain(text string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) && !isJoiner(r) {
 			return ' '
 		}
 		return r

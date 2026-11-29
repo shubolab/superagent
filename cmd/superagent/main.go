@@ -14,8 +14,12 @@ import (
 
 	sdk "github.com/shubolab/superagent"
 	"github.com/shubolab/superagent/internal/durable"
+	files "github.com/shubolab/superagent/internal/session"
 	"github.com/shubolab/superagent/internal/tui"
 )
+
+const terminalSubject sdk.SubjectID = "terminal"
+const localRunner sdk.RunnerRef = "local"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -37,19 +41,36 @@ type terminalAssembly struct {
 
 func runCommand(ctx context.Context, args []string, start func(context.Context, terminalAssembly) error) error {
 	flags := flag.NewFlagSet("superagent", flag.ContinueOnError)
-	model := flags.String("model", os.Getenv("ANTHROPIC_MODEL"), "Anthropic model ID")
+	defaultModel := os.Getenv("ANTHROPIC_MODEL")
+	if defaultModel == "" {
+		defaultModel = os.Getenv("ANTHROPIC_DEFAULT_SONNET_MODEL")
+	}
+	model := flags.String("model", defaultModel, "Anthropic model ID")
 	discardThinking := flags.Bool("discard-thinking", false, "discard thinking blocks for a compatible gateway")
 	state := flags.String("state-dir", "", "local state directory")
 	workspace := flags.String("workspace", "", "explicit read-only root for file search")
 	parallel := flags.Int("parallel", 1, "concurrent session Runs (1 or 2)")
-	sessionA := flags.String("session-a", "甲", "first session ID")
-	sessionB := flags.String("session-b", "乙", "second session ID")
+	sessionID := flags.String("session", "", "open an existing session ID")
+	sessionA := flags.String("session-a", "", "explicit first session ID")
+	sessionB := flags.String("session-b", "", "explicit second session ID")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || (*parallel != 1 && *parallel != 2) || strings.TrimSpace(*model) == "" ||
-		strings.TrimSpace(*sessionA) == "" || strings.TrimSpace(*sessionB) == "" || *sessionA == *sessionB {
-		return errors.New("需要 Anthropic 模型 ID、两个不同的会话 ID 和 1 或 2 个并发名额")
+	if flags.NArg() != 0 || (*parallel != 1 && *parallel != 2) || strings.TrimSpace(*model) == "" {
+		return errors.New("需要 Anthropic 模型 ID 和 1 或 2 个并发名额")
+	}
+	if (*sessionID != "" && (*sessionA != "" || *sessionB != "")) || (*sessionA != "" && *sessionA == *sessionB) {
+		return errors.New("指定的会话 ID 冲突")
+	}
+	var sessions []sdk.SessionID
+	for _, id := range []string{*sessionID, *sessionA, *sessionB} {
+		if id == "" {
+			continue
+		}
+		if strings.TrimSpace(id) == "" {
+			return errors.New("会话 ID 不能为空白")
+		}
+		sessions = append(sessions, sdk.SessionID(id))
 	}
 	directory := *state
 	if directory == "" {
@@ -116,24 +137,30 @@ func runCommand(ctx context.Context, args []string, start func(context.Context, 
 		MaxModelInputBytes: pointer(uint64(256 << 10)), MaxOutputBytes: pointer(uint64(64 << 10)),
 	}
 	runner := sdk.RunnerConfig{
-		AllowedModels: map[sdk.SubjectID][]sdk.ModelRef{"terminal": {"chat"}},
+		AllowedModels: map[sdk.SubjectID][]sdk.ModelRef{terminalSubject: {"chat"}},
 		DefaultBudget: budget, BudgetCaps: budget, ObserveBufferBytes: 256 << 10, ResultRetention: 5 * time.Minute,
 		Recovery:   &sdk.RecoveryConfig{Directory: filepath.Join(directory, "runs"), BindingVersion: "terminal-v1-" + binding, ReconcileTimeout: time.Second},
 		Scheduling: &sdk.SessionSchedulingConfig{MaxActiveRuns: *parallel, MaxQueuedRuns: 2, MaxQueueWait: 30 * time.Second},
 	}
 	cfg := sdk.MeshConfig{
 		LocalModels:   bindings.LocalModels(),
-		ResolveCaller: func(context.Context) (sdk.SubjectID, error) { return "terminal", nil },
+		ResolveCaller: func(context.Context) (sdk.SubjectID, error) { return terminalSubject, nil },
 	}
 	request := sdk.StartRequest{Model: "chat"}
 	if searchEnabled {
 		search.bind(&cfg, &runner, &request)
 	}
-	cfg.LocalRunners = map[sdk.RunnerRef]sdk.RunnerConfig{"local": runner}
+	cfg.LocalRunners = map[sdk.RunnerRef]sdk.RunnerConfig{localRunner: runner}
+	store := files.Files{Directory: filepath.Join(directory, "sessions")}
 	return start(ctx, terminalAssembly{mesh: cfg, terminal: tui.Config{
-		Sessions: [2]sdk.SessionID{sdk.SessionID(*sessionA), sdk.SessionID(*sessionB)},
-		Store:    sdk.SessionConfig{Directory: filepath.Join(directory, "sessions"), MaxTurns: 512, MaxHistoryBytes: 128 << 10},
-		Request:  request,
+		Sessions: sessions,
+		ListSessions: func(ctx context.Context) ([]files.Summary, error) {
+			return store.List(ctx, terminalSubject, localRunner)
+		},
+		Store:     sdk.SessionConfig{Directory: store.Directory, MaxTurns: 512, MaxHistoryBytes: 128 << 10},
+		Request:   request,
+		ModelID:   *model,
+		Workspace: *workspace,
 	}})
 }
 
@@ -142,7 +169,7 @@ func launch(ctx context.Context, assembly terminalAssembly) error {
 	if err != nil {
 		return err
 	}
-	client, err := sdk.NewClient(mesh, "local")
+	client, err := sdk.NewClient(mesh, localRunner)
 	if err != nil {
 		return err
 	}
