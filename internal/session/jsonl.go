@@ -3,7 +3,6 @@ package session
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"math"
 	"os"
 
@@ -117,13 +116,17 @@ func (s *Store) readHistoryTurn(idx Index, version uint64) (Turn, error) {
 	if version > 1 {
 		start = idx.HistoryEnds[version-2]
 	}
+	size := end - start
+	if size <= 0 || size > durable.MaxRecordBytes+1 {
+		return Turn{}, ErrStorage
+	}
 	file, err := os.Open(s.historyPath())
 	if err != nil {
 		return Turn{}, storageError(err)
 	}
 	defer file.Close()
-	line, err := io.ReadAll(io.NewSectionReader(file, start, end-start))
-	if err != nil || len(line) == 0 || int64(len(line)) != end-start || line[len(line)-1] != '\n' {
+	line := make([]byte, int(size))
+	if _, err := file.ReadAt(line, start); err != nil || line[len(line)-1] != '\n' {
 		return Turn{}, ErrStorage
 	}
 	var turn Turn

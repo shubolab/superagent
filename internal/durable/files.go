@@ -2,7 +2,6 @@
 package durable
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -42,20 +41,37 @@ func Read(path string, dst any) error {
 		return err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, MaxRecordBytes+1))
+	err = readRecord(f, dst)
+	if err != nil {
+		// Preserve the size error for oversized files even if malformed JSON
+		// lets the decoder stop early. Valid reads need no metadata syscall.
+		if info, statErr := f.Stat(); statErr == nil && info.Size() > MaxRecordBytes {
+			return errRecordLimit
+		}
+	}
+	return err
+}
+
+func readRecord(source io.Reader, dst any) error {
+	// Read one byte beyond the limit so decoder EOF cannot hide an oversized
+	// record. Atomic writes remain the authority; no file contents are retained
+	// between calls.
+	reader := &io.LimitedReader{R: source, N: MaxRecordBytes + 1}
+	decoder := json.NewDecoder(reader)
+	decoder.DisallowUnknownFields()
+	err := decoder.Decode(dst)
+	if reader.N == 0 {
+		return errRecordLimit
+	}
 	if err != nil {
 		return err
 	}
-	if len(data) > MaxRecordBytes {
+	err = decoder.Decode(new(any))
+	if reader.N == 0 {
 		return errRecordLimit
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil {
-		return err
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return errors.New("invalid durable record suffix")
+	if err != io.EOF {
+		return errors.Join(errors.New("invalid durable record suffix"), err)
 	}
 	return nil
 }
