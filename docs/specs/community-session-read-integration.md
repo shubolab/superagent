@@ -45,8 +45,14 @@ Go 1.27.4，Darwin/amd64，`GOMAXPROCS=2`，依赖缓存离线。两次运行使
 - `./scripts/check.sh` 完整通过：gofmt，主模块与独立 consumer 的 vet、全量普通及 race，未过滤或重跑失败用例。包含真实子进程恢复、TUI 和远程工具场景；SDK 普通 / race 为 78.252s / 162.355s，consumer 为 2.160s / 2.743s。
 - 固定夹具测试和 16 组读取基准通过，前后各五次；文档 16 行比较与全部 160 个原始观测一致，基准源码前后完全相同。
 - 两份离线压力报告的固定配置、终态、请求 / 工具 / 流计数及临时状态清理均核验通过。六份 heap / alloc profiles 均由 `go tool pprof` 成功解析。
-- 持久化解码改动另跑 `go test ./internal/durable -run '^$' -fuzz '^FuzzDurableRecord$' -fuzztime=10s -parallel=2 -timeout=45s` 通过；26 个缓存种子后执行 890 次。执行数仅记录本机样本，不作为覆盖率结论。
+- 持久化解码改动另跑 `go test ./internal/durable -run '^$' -fuzz '^FuzzDurableRecord$' -fuzztime=10s -parallel=2 -timeout=45s` 通过；工具报告初始语料 26 项、执行 890 次。执行数仅记录本机样本，不作为覆盖率结论。
 - 本地 Markdown 链接目标与 `git diff --check` 通过。没有修改模块依赖、公开 API 或存储格式。
+
+## 合入与清理
+
+验收提交 `92dfc43` 已快进合入本地 `main`，三路实现提交均确认是 `main` 的祖先。四个临时工作树和四个任务 / 集成分支均已普通删除；Git 仅余主检出与 `main`。本轮临时二进制、报告、profiles 与失效工作树附件已清理，仓库保留性能文本证据。
+
+应用归档接口以当前任务主检出保护为由拒绝删除；确认无未提交、未跟踪或忽略产物且已合并后，改用 Git 普通删除，无强制删除。本轮没有推送、发布、线上模型请求或许可证变更；收尾仅更新本记录。
 
 ## 后续差距
 
