@@ -154,8 +154,9 @@ func (r *Runner) prepareCompaction(s *state, subject contract.SubjectID, req con
 				c.lastAttemptVersion = version
 				c.attempts++
 				beforeOutput := balance.Output
+				beforeInput := balance.ModelInput
 				generated := r.generateSummary(s, subject, plan.checked, p, balance)
-				trace.SummaryInputBytes = plan.checked.bytes
+				trace.SummaryInputBytes = beforeInput - balance.ModelInput
 				trace.SummaryOutputBytes = beforeOutput - balance.Output
 				if s.ctx.Err() != nil {
 					s.mu.Lock()
@@ -378,9 +379,7 @@ func (r *Runner) generateSummary(s *state, subject contract.SubjectID, checked c
 	if s.ctx.Err() != nil {
 		return nil
 	}
-	balance.ModelRequests--
-	balance.ModelInput -= checked.bytes
-	text, used, usage := r.readSummary(s, subject, checked.req)
+	text, used, usage := r.readSummary(s, subject, checked.req, checked.bytes, balance)
 	balance.Output -= used
 	r.recordEstimate(subject, checked.req.Model, checked.input.measurement, usage, policy.SafetyMarginTokens)
 	s.mu.Lock()
@@ -398,9 +397,12 @@ func (r *Runner) generateSummary(s *state, subject contract.SubjectID, checked c
 	return entries
 }
 
-func (r *Runner) readSummary(s *state, subject contract.SubjectID, req contract.ModelRequest) (string, uint64, *contract.Usage) {
-	stream, err := r.open(s.ctx, subject, req)
+func (r *Runner) readSummary(s *state, subject contract.SubjectID, req contract.ModelRequest, input uint64, balance *limits) (string, uint64, *contract.Usage) {
+	stream, err := r.openModel(s, subject, req, input, balance)
 	if err != nil || stream == nil {
+		if stream != nil {
+			_ = stream.Close()
+		}
 		return "", 0, nil
 	}
 	closeStream := sync.OnceFunc(func() { _ = stream.Close() })

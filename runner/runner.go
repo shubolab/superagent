@@ -43,6 +43,7 @@ type Runner struct {
 	permissions          map[contract.SubjectID]map[contract.ToolRef]contract.ToolPermission
 	defaultEnvironment   contract.EnvironmentRef
 	contextPolicies      map[contract.ModelRef]contract.ModelContextPolicy
+	modelRetry           contract.ModelRetryPolicy
 	recovery             *contract.RecoveryConfig
 	scheduler            *schedule.Scheduler
 	artifactStoreID      string
@@ -63,6 +64,10 @@ func New(cfg contract.RunnerConfig, models map[contract.ModelRef]struct{}, open 
 	}
 	if cfg.ObserveBufferBytes == 0 || cfg.ResultRetention <= 0 || open == nil {
 		return nil, fmt.Errorf("%w: an observation buffer, retention and model opener are required", contract.ErrInvalidConfiguration)
+	}
+	retry := valueOr(cfg.ModelRetry, contract.ModelRetryPolicy{})
+	if !validModelRetry(retry) {
+		return nil, fmt.Errorf("%w: invalid model retry policy", contract.ErrInvalidConfiguration)
 	}
 	allowed := make(map[contract.SubjectID]map[contract.ModelRef]struct{}, len(cfg.AllowedModels))
 	for subject, refs := range cfg.AllowedModels {
@@ -115,7 +120,7 @@ func New(cfg contract.RunnerConfig, models map[contract.ModelRef]struct{}, open 
 	}
 	return &Runner{
 		recovery: recovery, scheduler: scheduler, instance: rand.Text(), leaseClock: func() (time.Time, error) { return time.Now(), nil },
-		models: models, allowed: allowed, defaults: defaults, caps: caps, open: open, contextPolicies: policies,
+		models: models, allowed: allowed, defaults: defaults, caps: caps, open: open, contextPolicies: policies, modelRetry: retry,
 		observeBufferBytes: cfg.ObserveBufferBytes, retention: cfg.ResultRetention, runs: make(map[runKey]*state),
 	}, nil
 }

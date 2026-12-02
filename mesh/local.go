@@ -150,13 +150,13 @@ func (l *Local) OpenStream(ctx context.Context, req MeshRequest) (MeshStream, er
 			}
 		}
 		stream, err := provider.Generate(contract.WithoutStorageRun(ctx), req.Model)
-		if err != nil {
-			return nil, err
-		}
 		if nilBinding(stream) {
+			if err != nil {
+				return nil, err
+			}
 			return nil, contract.ErrInvalidRequest
 		}
-		return mapFrames(stream, func(event contract.ModelEvent) MeshFrame { return MeshFrame{ModelEvent: event} }), nil
+		return mapFrames(stream, func(event contract.ModelEvent) MeshFrame { return MeshFrame{ModelEvent: event} }), err
 	default:
 		return nil, contract.ErrInvalidRequest
 	}
@@ -184,10 +184,10 @@ func (l *Local) runnerCall(ctx context.Context, ref contract.RunnerRef) (RunnerE
 func OpenModel(ctx context.Context, transport MeshTransport, subject contract.SubjectID, req contract.ModelRequest) (contract.ModelStream, error) {
 	ctx = context.WithValue(ctx, modelSubjectKey{}, subject)
 	stream, err := transport.OpenStream(ctx, MeshRequest{Operation: Generate, Model: req})
-	if err != nil {
+	if nilBinding(stream) {
 		return nil, err
 	}
-	return mapFrames(stream, func(frame MeshFrame) contract.ModelEvent { return frame.ModelEvent }), nil
+	return mapFrames(stream, func(frame MeshFrame) contract.ModelEvent { return frame.ModelEvent }), err
 }
 
 func Events(stream MeshStream) contract.EventStream {
