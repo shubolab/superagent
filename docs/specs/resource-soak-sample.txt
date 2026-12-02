@@ -1,0 +1,72 @@
+{
+  "go_version": "go1.27.4",
+  "platform": "darwin/amd64",
+  "gomaxprocs": 2,
+  "ok": true,
+  "stop": "duration",
+  "rounds_completed": 192,
+  "elapsed_ns": 92452366689,
+  "periodic_samples_omitted": 0
+}
+{"phase":"assembled","elapsed_ns":72157587,"heap_alloc_bytes":215392,"heap_inuse_bytes":958464,"heap_objects":777,"total_alloc_bytes":274000,"goroutines":3,"state_files":12,"state_logical_bytes":488,"counts":{"completed_runs":0,"succeeded":0,"cancelled":0,"budget_stopped":0,"model_attempts":0,"tool_invocations":0,"streams_opened":0,"streams_closed":0,"streams_active":0,"streams_peak":0,"hook_finished_delivered":0,"hook_notifications_dropped":0}}
+{"phase":"workload","elapsed_ns":10146563768,"heap_alloc_bytes":561384,"heap_inuse_bytes":1875968,"heap_objects":3871,"total_alloc_bytes":70860136,"goroutines":3,"state_files":194,"state_logical_bytes":658614,"counts":{"completed_runs":88,"succeeded":30,"cancelled":29,"budget_stopped":29,"model_attempts":323,"tool_invocations":88,"streams_opened":147,"streams_closed":147,"streams_active":0,"streams_peak":3,"hook_finished_delivered":88,"hook_notifications_dropped":0}}
+{"phase":"workload","elapsed_ns":20267605137,"heap_alloc_bytes":586960,"heap_inuse_bytes":1835008,"heap_objects":4004,"total_alloc_bytes":207678232,"goroutines":3,"state_files":370,"state_logical_bytes":1346963,"counts":{"completed_runs":176,"succeeded":59,"cancelled":59,"budget_stopped":58,"model_attempts":646,"tool_invocations":176,"streams_opened":294,"streams_closed":294,"streams_active":0,"streams_peak":3,"hook_finished_delivered":176,"hook_notifications_dropped":0}}
+{"phase":"workload","elapsed_ns":30405582863,"heap_alloc_bytes":614752,"heap_inuse_bytes":1818624,"heap_objects":4059,"total_alloc_bytes":407054920,"goroutines":3,"state_files":546,"state_logical_bytes":2034177,"counts":{"completed_runs":264,"succeeded":88,"cancelled":88,"budget_stopped":88,"model_attempts":968,"tool_invocations":264,"streams_opened":440,"streams_closed":440,"streams_active":0,"streams_peak":3,"hook_finished_delivered":264,"hook_notifications_dropped":0}}
+{"phase":"workload","elapsed_ns":40532681183,"heap_alloc_bytes":568232,"heap_inuse_bytes":1728512,"heap_objects":3905,"total_alloc_bytes":682386664,"goroutines":3,"state_files":722,"state_logical_bytes":2724898,"counts":{"completed_runs":352,"succeeded":118,"cancelled":117,"budget_stopped":117,"model_attempts":1291,"tool_invocations":352,"streams_opened":587,"streams_closed":587,"streams_active":0,"streams_peak":3,"hook_finished_delivered":352,"hook_notifications_dropped":0}}
+{"phase":"workload","elapsed_ns":50850396193,"heap_alloc_bytes":564200,"heap_inuse_bytes":1753088,"heap_objects":3852,"total_alloc_bytes":1034424360,"goroutines":3,"state_files":898,"state_logical_bytes":3413420,"counts":{"completed_runs":440,"succeeded":147,"cancelled":147,"budget_stopped":146,"model_attempts":1614,"tool_invocations":440,"streams_opened":734,"streams_closed":734,"streams_active":0,"streams_peak":3,"hook_finished_delivered":440,"hook_notifications_dropped":0}}
+{"phase":"workload","elapsed_ns":61109697183,"heap_alloc_bytes":598320,"heap_inuse_bytes":1843200,"heap_objects":3921,"total_alloc_bytes":1427690280,"goroutines":3,"state_files":1074,"state_logical_bytes":4100899,"counts":{"completed_runs":528,"succeeded":176,"cancelled":176,"budget_stopped":176,"model_attempts":1936,"tool_invocations":528,"streams_opened":880,"streams_closed":880,"streams_active":0,"streams_peak":3,"hook_finished_delivered":528,"hook_notifications_dropped":0}}
+{"phase":"workload","elapsed_ns":71494792076,"heap_alloc_bytes":608064,"heap_inuse_bytes":1794048,"heap_objects":3889,"total_alloc_bytes":1868908208,"goroutines":3,"state_files":1250,"state_logical_bytes":4791864,"counts":{"completed_runs":616,"succeeded":206,"cancelled":205,"budget_stopped":205,"model_attempts":2259,"tool_invocations":616,"streams_opened":1027,"streams_closed":1027,"streams_active":0,"streams_peak":3,"hook_finished_delivered":616,"hook_notifications_dropped":0}}
+{"phase":"workload","elapsed_ns":81823437169,"heap_alloc_bytes":614768,"heap_inuse_bytes":1777664,"heap_objects":3956,"total_alloc_bytes":2460288936,"goroutines":3,"state_files":1418,"state_logical_bytes":5449560,"counts":{"completed_runs":700,"succeeded":234,"cancelled":233,"budget_stopped":233,"model_attempts":2567,"tool_invocations":700,"streams_opened":1167,"streams_closed":1167,"streams_active":0,"streams_peak":3,"hook_finished_delivered":700,"hook_notifications_dropped":0}}
+{"phase":"workload_final","elapsed_ns":90076224882,"heap_alloc_bytes":570816,"heap_inuse_bytes":1744896,"heap_objects":3892,"total_alloc_bytes":2962345760,"goroutines":3,"state_files":1554,"state_logical_bytes":5980036,"counts":{"completed_runs":768,"succeeded":256,"cancelled":256,"budget_stopped":256,"model_attempts":2816,"tool_invocations":768,"streams_opened":1280,"streams_closed":1280,"streams_active":0,"streams_peak":3,"hook_finished_delivered":768,"hook_notifications_dropped":0}}
+{"phase":"after_retention_start_sweep","elapsed_ns":92119383100,"heap_alloc_bytes":397256,"heap_inuse_bytes":1220608,"heap_objects":2272,"total_alloc_bytes":2963814832,"goroutines":3,"state_files":1554,"state_logical_bytes":5980036,"counts":{"completed_runs":768,"succeeded":256,"cancelled":256,"budget_stopped":256,"model_attempts":2816,"tool_invocations":768,"streams_opened":1280,"streams_closed":1280,"streams_active":0,"streams_peak":3,"hook_finished_delivered":768,"hook_notifications_dropped":0}}
+heap-before.pprof:
+File: soak
+Type: inuse_space
+Time: 2026-12-02 21:08:57 CST
+Showing nodes accounting for 512.23kB, 100% of 512.23kB total
+      flat  flat%   sum%        cum   cum%
+  512.23kB   100%   100%   512.23kB   100%  runtime.mallocgc
+         0     0%   100%   512.23kB   100%  runtime.malg
+         0     0%   100%   512.23kB   100%  runtime.newobject
+         0     0%   100%   512.23kB   100%  runtime.newproc.func1
+         0     0%   100%   512.23kB   100%  runtime.newproc1
+         0     0%   100%   512.23kB   100%  runtime.systemstack
+heap-after.pprof:
+File: soak
+Type: inuse_space
+Time: 2026-12-02 21:10:29 CST
+Showing nodes accounting for 1024.34kB, 100% of 1024.34kB total
+      flat  flat%   sum%        cum   cum%
+  512.23kB 50.01% 50.01%   512.23kB 50.01%  runtime.mallocgc
+  512.10kB 49.99%   100%   512.10kB 49.99%  encoding/json/v2.makeStructFields
+         0     0%   100%   512.10kB 49.99%  encoding/json.Marshal (inline)
+         0     0%   100%   512.10kB 49.99%  encoding/json/v2.Marshal
+         0     0%   100%   512.10kB 49.99%  encoding/json/v2.makePointerArshaler.func2
+         0     0%   100%   512.10kB 49.99%  encoding/json/v2.makeStructArshaler.func1
+         0     0%   100%   512.10kB 49.99%  encoding/json/v2.makeStructArshaler.func2
+         0     0%   100%   512.10kB 49.99%  encoding/json/v2.marshalEncode
+         0     0%   100%   512.10kB 49.99%  github.com/shubolab/superagent/internal/durable.Write
+         0     0%   100%   512.10kB 49.99%  github.com/shubolab/superagent/runner.(*Runner).callTool
+         0     0%   100%   512.10kB 49.99%  github.com/shubolab/superagent/runner.(*Runner).generate
+         0     0%   100%   512.10kB 49.99%  github.com/shubolab/superagent/runner.(*Runner).toolBatch
+         0     0%   100%   512.10kB 49.99%  github.com/shubolab/superagent/runner.(*state).recordToolIntent
+allocs.pprof:
+File: soak
+Type: alloc_space
+Time: 2026-12-02 21:10:29 CST
+Showing nodes accounting for 2774.11MB, 96.41% of 2877.40MB total
+Dropped 177 nodes (cum <= 14.39MB)
+      flat  flat%   sum%        cum   cum%
+  969.02MB 33.68% 33.68%   969.02MB 33.68%  encoding/json/jsontext.(*decoderState).fetch
+  778.80MB 27.07% 60.74%   778.80MB 27.07%  io.ReadAll
+  201.80MB  7.01% 67.76%   201.80MB  7.01%  reflect.growslice
+  185.02MB  6.43% 74.19%   185.02MB  6.43%  encoding/json/v2.makeString
+  170.79MB  5.94% 80.12%   170.79MB  5.94%  bytes.Clone (inline)
+  166.61MB  5.79% 85.91%   166.61MB  5.79%  slices.Grow[go.shape.[]uint8,go.shape.uint8] (inline)
+  120.01MB  4.17% 90.08%   120.01MB  4.17%  github.com/shubolab/superagent/internal/session.Owns
+   72.86MB  2.53% 92.62%  2326.89MB 80.87%  github.com/shubolab/superagent/internal/session.(*Store).Load
+      44MB  1.53% 94.14%       44MB  1.53%  encoding/hex.DecodeString
+   16.01MB  0.56% 94.70%    16.01MB  0.56%  reflect.unsafe_New
+   15.50MB  0.54% 95.24%    15.50MB  0.54%  syscall.ByteSliceFromString
+   15.17MB  0.53% 95.77%   203.66MB  7.08%  encoding/json/v2.makeStructArshaler.func2
+Temporary binary, state, report and profiles removed after verification
