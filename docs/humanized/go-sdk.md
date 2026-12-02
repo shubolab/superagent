@@ -1,6 +1,6 @@
 # Go SDK 图解
 
-阶段 A 评审稿。Go 宿主和 TUI 使用同一套接口，经 Mesh 调用进程内运行器。 [宿主装配图解](go-sdk-assembly.md)
+开发中，已实现单次 Run、本地会话与重启恢复。Go 宿主和 TUI 使用同一套接口，经 Mesh 调用进程内运行器。[十分钟可运行示例](quickstart.md) · [宿主装配图解](go-sdk-assembly.md)
 
 ## 一次 Run 的生命周期
 
@@ -64,9 +64,6 @@ sequenceDiagram
     R-->>U: text.delta（逐段显示）
     R-->>U: message.completed（拟调用工具）
     R-->>U: tool.dispatched（已派发）
-    opt 工具调用在途
-        R-->>U: tool.progress（已等待时长）
-    end
     R-->>U: tool.completed（工具结局）
     R-->>U: text.delta（下一轮文本）
     R-->>U: message.completed（完整回复）
