@@ -73,4 +73,20 @@ go run ./examples/retry
 
 两个示例使用离线模型。并发、容量与真实进程恢复的测量范围及复跑命令见 [可靠性基线](docs/specs/runtime-reliability-baseline.md)。
 
+## 接入与诊断验收
+
+| 入口 | 用途 | 范围 |
+| --- | --- | --- |
+| [独立模块接入](docs/humanized/external-consumer.md) | 使用独立 Go 模块消费公开 SDK | 本地源码依赖；已接入普通、race 和 vet 门禁 |
+| [资源压力与剖析](docs/humanized/resource-soak.md) | 有界并发负载、heap/alloc profile 和状态文件统计 | 默认离线小规模运行；长期增长需保留多次样本分析 |
+| [模型协议探测](docs/humanized/model-conformance.md) | 输出文本流、用量和客户端工具能力报告 | 默认使用 HTTP/SSE 回环；线上需显式开启及配置凭据 |
+
+```sh
+./scripts/check-consumer.sh
+go run ./cmd/soak
+go run ./cmd/modelcheck
+```
+
+本地协议通过不代表任意线上模型兼容，资源样本也不构成无泄漏保证。测量结果和具体边界见各入口文档。
+
 [参与贡献](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [质量与发布流程](docs/specs/community-ci-release.md)
