@@ -1,16 +1,59 @@
 # SuperAgent
 
-SuperAgent 是一个 Go Agent 底座。独立 TUI 和 Go SDK 共用进程内运行器，独立对话可以同时推进、流式回复和分别取消。当前提供本机只读工作区、有界搜索、持久恢复，以及经 mTLS 连接的远程工具。运行器、工具和执行环境支持宿主替换绑定。
+SuperAgent 是可嵌入 Go 程序的 Agent 执行底座，附带独立 TUI。SDK 和 TUI 共用进程内运行器，支持流式回复、授权工具调用、预算控制和本地进程重启恢复。
 
-项目处于设计评审阶段。
+项目开发中，公开 API 和存储格式尚未稳定。
 
-- 图解 · [架构与阶段边界](docs/humanized/architecture.md) · [Go SDK](docs/humanized/go-sdk.md) · [阶段 A 最小闭环](docs/humanized/stage-a-acceptance.md) · [终端界面](docs/humanized/tui.md)
-- 规范 · [架构与 Mesh](docs/specs/architecture.md) · [阶段 A · bypass](docs/specs/stage-a-bypass.md) · [Go SDK 契约与接口](docs/specs/go-sdk-contract.md)
+## 十分钟运行三个示例
 
-根目录保留 [SDK 客户端](client.go)、[Mesh 装配](mesh.go) 和 [会话接口](session.go)。外部宿主可直接引用 [contract](contract) 的共享类型，自行装配 [model](model) 工厂、[mesh](mesh) 传输、[runner](runner) 运行器和 [schedule](schedule) 调度器，通过 [sdk](sdk) 接入。公开 API 验收见 [tests/sdk](tests/sdk)，全量回归使用 `mise exec -- go test ./...`。
+需要 **[Go 1.27](https://go.dev/doc/install)、Darwin/macOS 或 Linux**；仓库用 Go 1.27.4 验证，可选用 `mise install` 安装。首次构建会按 `go.mod` 下载依赖。
 
-`OpenSession` 默认将每个会话的历史写入一个 `.session.jsonl` 文件，每行是一轮已提交的 Run。宿主可用 `OpenSessionWithStore` 注入自己的 [session.Store](session/store.go)。
+```sh
+git clone https://github.com/shubolab/superagent.git
+cd superagent
+go version # go1.27.x
+export SUPERAGENT_ANTHROPIC_LIVE=0 SUPERAGENT_ANTHROPIC_EVAL=0
+go run ./examples/streaming
+go run ./examples/tools
+go run ./examples/recovery
+```
 
-配置 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN` 后，运行 `go run ./cmd/superagent -model <模型 ID>` 打开一个新对话。`Ctrl+N` 新建对话，`Ctrl+S` 搜索并打开历史。默认一个运行名额，可用 `-parallel 2` 同时运行两条会话。
+三个示例默认使用确定性本地模型，无需 API Key，也不读取工作区配置。工具与恢复示例只使用自己的临时目录，退出时删除。
 
-兼容网关通过 `ANTHROPIC_BASE_URL` 配置。默认按原样回传同一工具轮的签名思考块。支持省略这些块的网关可显式加 `-discard-thinking`。恢复在途 Run 时使用原模型、端点和适配模式。协议行为和验收见 [Anthropic Messages 兼容性](docs/specs/anthropic-compatibility.md)。
+| 示例 | 可核对的结果 |
+| --- | --- |
+| [流式对话](examples/streaming/main.go) | 3 个 `delta`，`Wait: Succeeded`，完整答复 `Hello, SuperAgent!` |
+| [授权工具](examples/tools/main.go) | 访客在派发前被拒绝；授权搜索读到 `status=ready`；第二次工具请求触发 `tool_request_limit` |
+| [进程重启恢复](examples/recovery/main.go) | 不同 PID 使用原 RunID；可信终态保存成功；模型在途中断以 `model_step_interrupted` 结束，两者均未重发模型请求 |
+
+实现说明、预期输出与恢复边界见 [快速上手](docs/humanized/quickstart.md)。
+
+## 当前交付边界
+
+| 已实现 | 范围 |
+| --- | --- |
+| Go SDK | `Start`、`Observe`、`Wait`、`Cancel`；多轮模型/工具循环；宿主可替换模型、工具、环境和会话存储 |
+| 工具与预算 | 按调用者、工具和工作区前缀授权；限制请求次数、输入/输出字节、扫描字节和运行时长；内置只读单文件搜索 |
+| 会话与调度 | 本地历史、按 Run 提交；同一会话一个待提交 Run，独立会话可并发；TUI 支持 1 或 2 个运行名额 |
+| 本地恢复 | 原 RunID、检查点、可信终态和工具回执；受原截止时间、绑定和结果保留期约束。模型在途不能安全重发时明确失败，工具效果不明时保留不明结局 |
+| 适配器与传输 | Anthropic Messages / 兼容网关；mTLS 远程工具。本地运行器、文件环境和持久化目前面向 Darwin/Linux |
+
+沙箱、远程运行器与通用远程执行环境尚无内置实现。本地状态采用当前开发期格式（会话历史为 `.session.jsonl`，另有索引、检查点及回执），不承诺旧格式兼容或自动迁移。升级前保留需要的状态，并核对格式；示例状态可以直接重建。
+
+## 使用真实模型的 TUI
+
+配置 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN` 后运行：
+
+```sh
+go run ./cmd/superagent -model <模型ID>
+# 或安装当前检出的源码到 GOBIN（默认 GOPATH/bin）
+go install ./cmd/superagent
+```
+
+真实模型需要网络和供应商凭据。兼容网关可设 `ANTHROPIC_BASE_URL`。`Ctrl+N` 新建对话，`Ctrl+S` 打开历史，`-parallel 2` 允许两条会话同时运行；文件搜索需显式传 `-workspace <目录>`。详见 [TUI](docs/humanized/tui.md)。
+
+默认回传同一工具轮的签名思考块。仅对支持省略这些块的网关使用 `-discard-thinking`；恢复在途 Run 需要原模型、端点和适配模式。[协议兼容性](docs/specs/anthropic-compatibility.md)
+
+[Go SDK](docs/humanized/go-sdk.md) · [宿主装配](docs/humanized/go-sdk-assembly.md) · [架构](docs/humanized/architecture.md) · [公开 API 验收](tests/sdk) · [详细契约](docs/specs/go-sdk-contract.md)
+
+库入口为 `github.com/shubolab/superagent`；共享组件契约在 [contract](contract)，实现可经 [model](model)、[mesh](mesh)、[runner](runner)、[schedule](schedule)、[session.Store](session/store.go) 定制。源码验证使用 `go test ./...`（或 `mise exec -- go test ./...`）。
