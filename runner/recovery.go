@@ -318,6 +318,7 @@ func (r *Runner) startRecoverable(ctx context.Context, subject contract.SubjectI
 		return "", fmt.Errorf("%w: %v", contract.ErrRecoveryStorage, err)
 	}
 	s.checkpoint = &runCheckpoint{data: c, path: path}
+	r.watchRun(s, subject, contract.RunFresh)
 	if shared == nil {
 		s.checkpoint.lock = lock
 		keep = true
@@ -467,8 +468,10 @@ func (r *Runner) recover(ctx context.Context, subject contract.SubjectID, id con
 		s.result, s.finishedAt = *record.Result, record.FinishedAt
 		s.cancel()
 		close(s.done)
+		r.watchRun(s, subject, contract.RunRetainedTerminal)
 		return id, nil
 	}
+	r.watchRun(s, subject, contract.RunRecovered)
 	if s.stop != nil {
 		s.cancel()
 	}
@@ -516,6 +519,7 @@ func (s *state) failCheckpointLocked(err error) {
 	s.cancel()
 	s.events.abandon()
 	s.releasePermitLocked()
+	s.completeRunHookLocked()
 	close(s.done)
 }
 

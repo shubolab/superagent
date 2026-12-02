@@ -24,6 +24,8 @@ type Budget struct {
 }
 
 type RunnerConfig struct {
+	RunHook            RunHook `json:"-"`
+	RunHookBuffer      int     // Pending notifications; zero selects 64. Nil RunHook disables delivery.
 	Recovery           *RecoveryConfig
 	Scheduling         *SessionSchedulingConfig
 	AllowedModels      map[SubjectID][]ModelRef

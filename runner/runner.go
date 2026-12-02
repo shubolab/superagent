@@ -49,12 +49,16 @@ type Runner struct {
 	takeoverEnvironments map[contract.EnvironmentRef]contract.TakeoverWorkspace
 	instance             string
 	leaseClock           func() (time.Time, error)
+	runHooks             *runHookDispatcher
 
 	mu   sync.Mutex
 	runs map[runKey]*state
 }
 
 func New(cfg contract.RunnerConfig, models map[contract.ModelRef]struct{}, open OpenModel) (*Runner, error) {
+	if cfg.RunHookBuffer < 0 {
+		return nil, fmt.Errorf("%w: run hook buffer must not be negative", contract.ErrInvalidConfiguration)
+	}
 	defaults, defaultsOK := configuredBudget(cfg.DefaultBudget)
 	caps, capsOK := configuredBudget(cfg.BudgetCaps)
 	if !defaultsOK || !capsOK || defaults.Timeout > caps.Timeout || defaults.ModelRequests > caps.ModelRequests ||
@@ -114,6 +118,7 @@ func New(cfg contract.RunnerConfig, models map[contract.ModelRef]struct{}, open 
 		}
 	}
 	return &Runner{
+		runHooks: newRunHookDispatcher(cfg.RunHook, cfg.RunHookBuffer),
 		recovery: recovery, scheduler: scheduler, instance: rand.Text(), leaseClock: func() (time.Time, error) { return time.Now(), nil },
 		models: models, allowed: allowed, defaults: defaults, caps: caps, open: open, contextPolicies: policies,
 		observeBufferBytes: cfg.ObserveBufferBytes, retention: cfg.ResultRetention, runs: make(map[runKey]*state),
@@ -194,6 +199,7 @@ func (r *Runner) Start(ctx context.Context, subject contract.SubjectID, req cont
 	}
 	r.runs[key] = s
 	r.authorizeStorage(s, subject)
+	r.watchRun(s, subject, contract.RunFresh)
 	go r.generate(s, subject)
 	return req.ID, nil
 }
