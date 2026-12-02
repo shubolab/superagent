@@ -2,7 +2,7 @@
 
 ## Context
 
-[压缩算法](../../../docs/specs/context-compaction.md) 与 [压缩接口](../../../docs/specs/context-compaction-contract.md) 规定触发计算、原文保护和降级顺序。
+[压缩算法](../../../../docs/specs/context-compaction.md) 与 [压缩接口](../../../../docs/specs/context-compaction-contract.md) 规定触发计算、原文保护和降级顺序。
 
 ## Goals / Non-Goals
 

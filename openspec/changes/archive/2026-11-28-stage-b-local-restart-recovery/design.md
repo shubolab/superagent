@@ -4,7 +4,7 @@
 
 阶段 A 以运行器内存为推进状态。首步由同一宿主启动新进程，沿用本地 Mesh 和保留的工作区。适用于显式开启恢复、使用支持原回执查询的本地工具的 Run。
 
-[工具调用生命周期](../../../docs/specs/tool-call-lifecycle.md#阶段-b-恢复) · [消息组装](../../../docs/specs/message-assembly.md) · [环境保留](../../../docs/specs/execution-environment.md#工作区和产物保留)
+[工具调用生命周期](../../../../docs/specs/tool-call-lifecycle.md#阶段-b-恢复) · [消息组装](../../../../docs/specs/message-assembly.md) · [环境保留](../../../../docs/specs/execution-environment.md#工作区和产物保留)
 
 ## Decisions
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-[模型适配器工厂](../../../docs/specs/model-factory.md) 已规定宿主配置、创建时机、凭据归属和错误语义。
+[模型适配器工厂](../../../../docs/specs/model-factory.md) 已规定宿主配置、创建时机、凭据归属和错误语义。
 
 ## Goals / Non-Goals
 

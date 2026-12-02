@@ -2,7 +2,7 @@
 
 ## Context
 
-[上下文压缩验收](../../../docs/specs/context-compaction.md#验收) 要求比较三种历史策略，并计入摘要成本。
+[上下文压缩验收](../../../../docs/specs/context-compaction.md#验收) 要求比较三种历史策略，并计入摘要成本。
 
 ## Goals / Non-Goals
 

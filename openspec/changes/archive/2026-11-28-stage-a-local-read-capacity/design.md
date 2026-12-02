@@ -2,7 +2,7 @@
 
 ## Context
 
-[执行环境声明](../../../docs/specs/execution-environment.md#资源声明和执行) 与 [大文件搜索验收](../../../docs/specs/run-budget.md#大文件搜索验收) 规定实际额度和并发边界。
+[执行环境声明](../../../../docs/specs/execution-environment.md#资源声明和执行) 与 [大文件搜索验收](../../../../docs/specs/run-budget.md#大文件搜索验收) 规定实际额度和并发边界。
 
 ## Goals / Non-Goals
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-[模型适配器契约](../../../docs/specs/model-adapter.md) 将 Anthropic Messages 列作验证样例。使用其 [Messages API](https://platform.claude.com/docs/en/api/messages/create?version=2023-06-01) 和 [SSE 事件](https://platform.claude.com/docs/en/build-with-claude/streaming)。
+[模型适配器契约](../../../../docs/specs/model-adapter.md) 将 Anthropic Messages 列作验证样例。使用其 [Messages API](https://platform.claude.com/docs/en/api/messages/create?version=2023-06-01) 和 [SSE 事件](https://platform.claude.com/docs/en/build-with-claude/streaming)。
 
 ## Goals / Non-Goals
 

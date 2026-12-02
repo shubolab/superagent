@@ -2,7 +2,7 @@
 
 ## Context
 
-[上下文压缩契约](../../../docs/specs/context-compaction-contract.md#计量与发送) 要求适配器在同一编码路径计量并检查发送指纹。
+[上下文压缩契约](../../../../docs/specs/context-compaction-contract.md#计量与发送) 要求适配器在同一编码路径计量并检查发送指纹。
 
 ## Goals / Non-Goals
 

@@ -2,7 +2,7 @@
 
 ## Context
 
-[阶段 A 端到端验收](../../../docs/specs/stage-a-acceptance.md) 第 3 步用本地替身注入故障。已有串行工具批次与独立观察，新增验证接入同一 SDK 入口。
+[阶段 A 端到端验收](../../../../docs/specs/stage-a-acceptance.md) 第 3 步用本地替身注入故障。已有串行工具批次与独立观察，新增验证接入同一 SDK 入口。
 
 ## Goals / Non-Goals
 

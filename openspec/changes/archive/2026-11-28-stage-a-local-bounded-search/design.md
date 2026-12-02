@@ -20,7 +20,7 @@
 | `runner` | 将模型推进改为逐轮，唯一持有 Run 预算、顺序、停止裁决及消息提交 |
 | `internal/environment`、`internal/search` | 环境持有目录能力与授权，搜索只消费受限读取流并产生有界回执。根包按现有依赖方向接入 |
 
-入口和回执使用现有 [Tool.Invoke 契约](../../../docs/specs/tool-invoke.md)。读取接口提供可取消、可关闭的受限流。工具拿到的工作区访问入口只识别它的按次授权，环境对每次打开复核并限制后续读取。
+入口和回执使用现有 [Tool.Invoke 契约](../../../../docs/specs/tool-invoke.md)。读取接口提供可取消、可关闭的受限流。工具拿到的工作区访问入口只识别它的按次授权，环境对每次打开复核并限制后续读取。
 
 Run 额度增加 `MaxToolRequests` 和 `MaxToolScanBytes`。宿主的工具单次上限和环境实际可兑现的额度共同收紧 `ToolLimits`。此搜索的回执是模型可见输出。
 
@@ -63,7 +63,7 @@ sequenceDiagram
 - 宿主将受控工作区的获准目录登记为只读能力，例如工作区内的 `docs/`。许可绑定当前主体、运行器、Run、调用、工具、工作区、路径、额度及截止时间。
 - 环境用固定许可目录的根句柄约束实际打开。Go 1.24 的 `os.Root` 可用来锚定目录边界。环境还要拒绝特殊文件，并在装配时拒绝无法兑现读取和截止约束的绑定。工具侧与环境侧各自核对身份和范围。
 - `search` 首个契约接收 `path` 和 `query`。路径是工作区相对的单个普通文件，查询是非空、限长、区分大小写的单行字面文本。分块扫描，按实际读入计费。只有完整读取的行可判定命中，确认 EOF 的末行可参与匹配。
-- 结果包含行号、限长预览、扫描量和 `complete` 或 `partial` 覆盖状态。扫描、单行、命中或结果上限提前停止时返回已确认的有界内容及原因。调用收尾时撤销许可，Run 终结时释放环境句柄。 [有界搜索增量](specs/bounded-file-search/spec.md) · [授权边界](../../../docs/specs/run-authorization.md)
+- 结果包含行号、限长预览、扫描量和 `complete` 或 `partial` 覆盖状态。扫描、单行、命中或结果上限提前停止时返回已确认的有界内容及原因。调用收尾时撤销许可，Run 终结时释放环境句柄。 [有界搜索增量](specs/bounded-file-search/spec.md) · [授权边界](../../../../docs/specs/run-authorization.md)
 
 ### 预算与收尾
 
@@ -76,7 +76,7 @@ sequenceDiagram
 
 ### 固定验收数据
 
-沿用 [阶段 A 的固定 Run](../../../docs/specs/stage-a-acceptance.md#固定的本地-run)，文件 `docs/health.txt` 内容为 `status=ready\n`，模型声明 `c1` 搜索 `status`。模型请求额度 2 次，工具尝试额度 1 次，扫描额度 32 字节。真实读取 13 字节，第二轮必须收到配对结果。测试替身在完整回复、授权、派发和回执边界暂停，通过公开 SDK 核对事件、实际读数、预算和终态。
+沿用 [阶段 A 的固定 Run](../../../../docs/specs/stage-a-acceptance.md#固定的本地-run)，文件 `docs/health.txt` 内容为 `status=ready\n`，模型声明 `c1` 搜索 `status`。模型请求额度 2 次，工具尝试额度 1 次，扫描额度 32 字节。真实读取 13 字节，第二轮必须收到配对结果。测试替身在完整回复、授权、派发和回执边界暂停，通过公开 SDK 核对事件、实际读数、预算和终态。
 
 ## Risks / Trade-offs
 

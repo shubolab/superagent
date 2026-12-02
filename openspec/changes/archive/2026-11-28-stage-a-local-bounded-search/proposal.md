@@ -24,4 +24,4 @@
 
 扩展现有 Go SDK、共享消息与事件类型、运行器和进程内 Mesh，并增加本地读取环境与搜索实现。后续切片负责丢失写入回执的完整故障验收、真实供应商和上下文压缩。
 
-[阶段 A 实现顺序](../../../docs/specs/stage-a-acceptance.md#实现顺序)
+[阶段 A 实现顺序](../../../../docs/specs/stage-a-acceptance.md#实现顺序)

@@ -2,7 +2,7 @@
 
 ## Context
 
-[Mesh 本地配置格式](../../../docs/specs/mesh-transport.md#本地配置格式) 已规定 YAML 形状和拒绝条件。
+[Mesh 本地配置格式](../../../../docs/specs/mesh-transport.md#本地配置格式) 已规定 YAML 形状和拒绝条件。
 
 ## Goals / Non-Goals
 

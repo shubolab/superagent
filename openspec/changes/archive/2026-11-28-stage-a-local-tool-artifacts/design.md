@@ -2,7 +2,7 @@
 
 ## Context
 
-[大输出生命周期](../../../docs/specs/tool-call-lifecycle.md#大输出与结果大小) 与 [存储保留](../../../docs/specs/execution-environment.md#工作区和产物保留) 将小回执、原始输出和存储拆开。
+[大输出生命周期](../../../../docs/specs/tool-call-lifecycle.md#大输出与结果大小) 与 [存储保留](../../../../docs/specs/execution-environment.md#工作区和产物保留) 将小回执、原始输出和存储拆开。
 
 ## Goals / Non-Goals
 

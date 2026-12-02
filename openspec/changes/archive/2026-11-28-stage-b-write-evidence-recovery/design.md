@@ -4,7 +4,7 @@
 
 现有远程工具先写文件，再由工具方另行保存回执。两者之间退出时，这次写入可能已经可见，原回执仍处于待完成。这一步为显式启用证据的单次托管追加定义可核验的发布点。
 
-[恢复主规范](../../specs/run-recovery/spec.md) · [工具调用生命周期](../../../docs/specs/tool-call-lifecycle.md#阶段-b-恢复) · [环境与保留策略](../../../docs/specs/execution-environment.md#工作区和产物保留)
+[恢复主规范](../../../specs/run-recovery/spec.md) · [工具调用生命周期](../../../../docs/specs/tool-call-lifecycle.md#阶段-b-恢复) · [环境与保留策略](../../../../docs/specs/execution-environment.md#工作区和产物保留)
 
 ## Decisions
 

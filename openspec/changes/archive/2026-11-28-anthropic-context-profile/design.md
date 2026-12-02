@@ -2,7 +2,7 @@
 
 ## Context
 
-[模型计量契约](../../../docs/specs/context-compaction-contract.md#计量与发送) 要求使用实际供应商编码并在本地计量。Anthropic 普通绑定已通过可控服务器测试。
+[模型计量契约](../../../../docs/specs/context-compaction-contract.md#计量与发送) 要求使用实际供应商编码并在本地计量。Anthropic 普通绑定已通过可控服务器测试。
 
 ## Goals / Non-Goals
 
