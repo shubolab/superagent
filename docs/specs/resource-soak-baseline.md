@@ -52,3 +52,5 @@ Go 1.27.4，darwin/amd64，`GOMAXPROCS=2`，按上面的 90s / 4 会话参数运
 主动 GC 改变正常时序，样本包含工具自身的采样和统计分配，pprof 还使用标准统计采样率。`HeapAlloc` / `HeapObjects` 是 GC 后当前堆，`TotalAlloc` / alloc profile 是累计分配；均不等同 RSS。没有采样 OS RSS、FD、块分配、保留对象引用链或长期跨天数据。当前命令只有多会话并行与本地序列化/同步的负载，不测供应商网络、工具 I/O、进程崩溃恢复或跨主机接管。
 
 Run 内存按保留期并在后续操作时惰性回收，完整历史与 checkpoint 不会跟随输入窗口自动删除；样本中的磁盘增长是预期持久化成本。临时状态清理仅是此工具的生命周期，不是 SDK 的全局存储配额。不能凭一次 90s 样本或 goroutine 回落声明无泄漏或生产可用性。
+
+后续读取优化的[同工作量对照](community-session-read-integration.md#固定工作量对照)固定为 768 Run，累计分配减少 33.3%；[增长历史微基准](session-read-benchmark.md)另列出各历史尺寸的全部入口。上面的首份样本保留为优化前观察。

@@ -41,3 +41,5 @@ go tool pprof -top -sample_index=alloc_space /tmp/superagent-soak-result/allocs.
 `HeapAlloc` 是轮间主动 GC 后的当前堆；`TotalAlloc` 从进程启动累计，二者不能互换。保留期内的 Run 结果有意占用内存，结束时等待固定 2s 保留期后，用同 RunID 的冲突 Start 触发惰性清理，并确认未派发模型。磁盘历史和 checkpoint 仍保留到临时目录删除；`MaxHistoryBytes` 只限制下一轮输入窗口。文件逻辑长度不包含目录元数据和实际分配块，也不是全局配额。
 
 短时曲线、goroutine 计数及采样剖面只能支持本次场景的观察，不能证明无泄漏、所有故障下不重放或生产稳定性。工具无外部副作用，未测试在途进程恢复。实际样本与复跑范围见 [资源压力基线](../specs/resource-soak-baseline.md)。
+
+比较读取实现时可固定 `-rounds 192 -sessions 4 -interval 100ms -sample 1m`，让前后都完成 768 Run；固定时长会因速度变化产生不同工作量。增长历史的读取分配测量见 [会话读取基准](../specs/session-read-benchmark.md)。
