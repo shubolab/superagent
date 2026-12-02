@@ -111,6 +111,12 @@ func TestSearchCommandChild(t *testing.T) {
 	if offset == len(os.Args) {
 		t.Fatal("missing command arguments")
 	}
+	if mode == "command" {
+		// Exercise the production entry point, including signals and exit codes.
+		os.Args = append([]string{os.Args[0]}, os.Args[offset+1:]...)
+		main()
+		os.Exit(0)
+	}
 	fault := searchFault{dir: os.Getenv("SUPERAGENT_SEARCH_AUDIT"), mode: mode}
 	err := runCommand(t.Context(), os.Args[offset+1:], func(ctx context.Context, assembly terminalAssembly) error {
 		binding := assembly.mesh.LocalTools["search"]

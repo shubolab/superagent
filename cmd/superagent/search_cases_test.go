@@ -17,7 +17,10 @@ import (
 )
 
 func TestSearchAcceptance(t *testing.T) {
-	binary := builtCLI(t)
+	// Reuse the loaded test executable: a fresh build can stall in the OS loader
+	// under full-suite load, before Go or the terminal starts. This also keeps the
+	// command subprocess instrumented when the parent runs with -race or -cover.
+	binary := os.Args[0]
 	cases := []struct {
 		name string
 		run  func(*testing.T, string)

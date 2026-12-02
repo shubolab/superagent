@@ -105,16 +105,25 @@ func (p *cliProcess) expect(parts ...string) string {
 				return frame
 			}
 		}
-		notify, tail := p.notify, p.tail
+		notify := p.notify
 		p.mu.Unlock()
 		select {
 		case <-notify:
 		case <-p.drained:
-			p.t.Fatalf("command exited before showing %q. Terminal:\n%s", parts, tail)
+			p.failExpectation("command exited before showing", parts)
 		case <-timer.C:
-			p.t.Fatalf("terminal did not show %q. Terminal:\n%s", parts, tail)
+			p.failExpectation("terminal did not show", parts)
 		}
 	}
+}
+
+func (p *cliProcess) failExpectation(reason string, parts []string) {
+	p.t.Helper()
+	p.mu.Lock()
+	frames, tail := len(p.frames), p.tail
+	p.mu.Unlock()
+	p.t.Fatalf("%s %q (pid=%d, frames=%d, context=%v). Terminal:\n%q",
+		reason, parts, p.cmd.Process.Pid, frames, p.ctx.Err(), tail)
 }
 
 func (p *cliProcess) ready() {
@@ -213,14 +222,13 @@ func (s *searchCase) startArgs(fault string, args []string) *cliProcess {
 	s.t.Helper()
 	ctx, cancel := context.WithTimeout(s.t.Context(), 25*time.Second)
 	s.t.Cleanup(cancel)
-	binary := s.path
 	env := append(os.Environ(), "ANTHROPIC_AUTH_TOKEN=", "ANTHROPIC_API_KEY=loopback-only", "ANTHROPIC_BASE_URL="+s.wire.server.URL)
-	if fault != "" {
-		binary = os.Args[0]
-		args = append([]string{"-test.run=^TestSearchCommandChild$", "--"}, args...)
-		env = append(env, "SUPERAGENT_SEARCH_TEST="+fault, "SUPERAGENT_SEARCH_AUDIT="+s.root)
+	if fault == "" {
+		fault = "command"
 	}
-	cmd := exec.CommandContext(ctx, binary, args...)
+	args = append([]string{"-test.run=^TestSearchCommandChild$", "--"}, args...)
+	env = append(env, "SUPERAGENT_SEARCH_TEST="+fault, "SUPERAGENT_SEARCH_AUDIT="+s.root)
+	cmd := exec.CommandContext(ctx, s.path, args...)
 	cmd.Env = env
 	master, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 36, Cols: 168})
 	if err != nil {
@@ -340,17 +348,6 @@ func (s *searchCase) terminalCheckpoint(id sdk.RunID) runRecord {
 	}
 	s.t.Fatalf("no durable terminal for %s", id)
 	return runRecord{}
-}
-
-func builtCLI(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "superagent")
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", path, "./cmd/superagent")
-	cmd.Dir = "../.."
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, output)
-	}
-	return path
 }
 
 func rejectFrame(t *testing.T, frame, part string) {
