@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+  SUPERAGENT_ANTHROPIC_LIVE: '0'
+  SUPERAGENT_ANTHROPIC_EVAL: '0'
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read pinned Go version
+        id: go-version
+        run: |
+          version="$(./scripts/go-version.sh)"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: ${{ steps.go-version.outputs.version }}
+      - name: gofmt
+        run: ./scripts/check.sh fmt
+      - name: go vet
+        run: ./scripts/check.sh vet
+      - name: Tests
+        run: ./scripts/check.sh test
+      - name: Race tests
+        run: ./scripts/check.sh race
