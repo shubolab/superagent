@@ -58,4 +58,19 @@ go install ./cmd/superagent
 
 库入口为 `github.com/shubolab/superagent`；共享组件契约在 [contract](contract)，实现可经 [model](model)、[mesh](mesh)、[runner](runner)、[schedule](schedule)、[session.Store](session/store.go) 定制。源码验证使用 `go test ./...`（或 `mise exec -- go test ./...`）。
 
+## 宿主运行策略
+
+| 能力 | 宿主接入 | 边界 |
+| --- | --- | --- |
+| 生命周期元数据 | `RunnerConfig.RunHook`；[观测接入](docs/humanized/observability.md) | 独立于 `Observe`；有界异步通知，不含消息正文；通知可能丢弃 |
+| 有限模型重试 | `RunnerConfig.ModelRetry`；[重试策略](docs/humanized/model-retry.md) | 默认关闭；只重试建流前的明确限流/过载；每次计入原预算 |
+| 模型与网关 | [兼容范围](docs/humanized/model-compatibility.md) | 内置 Anthropic Messages；新网关需逐项验收 |
+
+```sh
+go run ./examples/observability
+go run ./examples/retry
+```
+
+两个示例使用离线模型。并发、容量与真实进程恢复的测量范围及复跑命令见 [可靠性基线](docs/specs/runtime-reliability-baseline.md)。
+
 [参与贡献](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [质量与发布流程](docs/specs/community-ci-release.md)
