@@ -19,7 +19,7 @@
 ```sh
 export PATH=/tmp/superagent-audit-toolchain/go/bin:$PATH
 export GOTOOLCHAIN=local GOMAXPROCS=2
-export SUPERAGENT_ANTHROPIC_LIVE= SUPERAGENT_ANTHROPIC_EVAL=
+export SUPERAGENT_ANTHROPIC_LIVE=0 SUPERAGENT_ANTHROPIC_EVAL=0
 
 go test ./internal/anthropic ./internal/durable ./runner -count=1 -timeout=90s
 
