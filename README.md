@@ -57,3 +57,5 @@ go install ./cmd/superagent
 [Go SDK](docs/humanized/go-sdk.md) · [宿主装配](docs/humanized/go-sdk-assembly.md) · [架构](docs/humanized/architecture.md) · [公开 API 验收](tests/sdk) · [详细契约](docs/specs/go-sdk-contract.md)
 
 库入口为 `github.com/shubolab/superagent`；共享组件契约在 [contract](contract)，实现可经 [model](model)、[mesh](mesh)、[runner](runner)、[schedule](schedule)、[session.Store](session/store.go) 定制。源码验证使用 `go test ./...`（或 `mise exec -- go test ./...`）。
+
+[参与贡献](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [质量与发布流程](docs/specs/community-ci-release.md)

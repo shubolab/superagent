@@ -15,6 +15,8 @@ SUPERAGENT_ANTHROPIC_LIVE=0 SUPERAGENT_ANTHROPIC_EVAL=0 mise exec -- go test -ra
 
 提交前用 `gofmt` 格式化改动的 Go 文件。行为修改需要覆盖相应的成功或失败边界；文档修改检查命令、链接和能力描述。真实供应商验收需要显式配置，会产生调用费用。
 
+`mise exec -- ./scripts/check.sh` 可运行与 CI 相同的完整门禁；单项检查和草稿发布流程见 [流水线说明](../specs/community-ci-release.md)。
+
 ## 提交改动
 
 1. 从 `main` 创建工作分支，保持一次改动围绕一个目标。
