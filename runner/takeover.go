@@ -140,9 +140,10 @@ func (l *lease) save(next *checkpoint) error {
 		owner := *current.Owner
 		owner.Revision++
 		next.Owner = &owner
-		// Admissions have their own idempotency markers. Preserve any admission made
-		// while this owner was holding an in-memory checkpoint snapshot.
-		if next.ModelInFlight && current.ModelInFlight && next.Step == current.Step {
+		// Preserve concurrent admissions for the same attempt. The remaining request
+		// count distinguishes a newly charged retry within the same Step.
+		if next.ModelInFlight && current.ModelInFlight && next.Step == current.Step &&
+			next.Balance.ModelRequests == current.Balance.ModelRequests {
 			next.ModelAdmitted = current.ModelAdmitted
 		}
 		if next.Intent != nil && current.Intent != nil && next.Intent.Key == current.Intent.Key {

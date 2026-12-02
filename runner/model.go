@@ -122,12 +122,7 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 				}
 			}
 		}
-		balance.ModelRequests--
-		balance.ModelInput -= input
-		if !s.recordModelIntent(step, balance) {
-			return
-		}
-		reply, output := r.modelReply(s, subject, req, committedIDs)
+		reply, output := r.modelReply(s, subject, req, input, &balance, committedIDs)
 		if reply == nil {
 			return
 		}
@@ -204,17 +199,17 @@ func (r *Runner) validatePendingContinuation(s *state, subject contract.SubjectI
 	return validator.ValidateContinuation(s.ctx, subject, req, cloneAssistant(pending))
 }
 
-func (r *Runner) modelReply(s *state, subject contract.SubjectID, req contract.ModelRequest, used map[contract.CallID]struct{}) (*contract.ModelReply, uint64) {
+func (r *Runner) modelReply(s *state, subject contract.SubjectID, req contract.ModelRequest, input uint64, balance *limits, used map[contract.CallID]struct{}) (*contract.ModelReply, uint64) {
 	if s.ctx.Err() != nil {
 		s.failModel(contract.Failed, contract.StopModelFailure, 0)
 		return nil, 0
 	}
-	if s.compaction != nil {
-		req = measurementSnapshot(req)
-	}
-	stream, err := r.open(s.ctx, subject, req)
+	stream, err := r.openModel(s, subject, req, input, balance)
 	if err != nil || stream == nil {
-		s.failAdapter(err)
+		if stream != nil {
+			_ = stream.Close()
+		}
+		s.failModelOpen(err)
 		return nil, 0
 	}
 	closeStream := sync.OnceFunc(func() { _ = stream.Close() })

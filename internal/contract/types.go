@@ -30,6 +30,7 @@ type RunnerConfig struct {
 	Scheduling         *SessionSchedulingConfig
 	AllowedModels      map[SubjectID][]ModelRef
 	ContextPolicies    map[ModelRef]ModelContextPolicy
+	ModelRetry         *ModelRetryPolicy // nil disables retries
 	AllowedTools       map[SubjectID]map[ToolRef]ToolPermission
 	DefaultBudget      Budget
 	Tools              []ToolRef

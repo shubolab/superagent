@@ -41,9 +41,11 @@ func measurementSnapshot(req contract.ModelRequest) contract.ModelRequest {
 		req.Tools[i].InputSchema = bytes.Clone(req.Tools[i].InputSchema)
 	}
 	req.Context = copyValue(req.Context)
-	req.Context.Summary = slices.Clone(req.Context.Summary)
-	for i := range req.Context.Summary {
-		req.Context.Summary[i].Sources = slices.Clone(req.Context.Summary[i].Sources)
+	if req.Context != nil {
+		req.Context.Summary = slices.Clone(req.Context.Summary)
+		for i := range req.Context.Summary {
+			req.Context.Summary[i].Sources = slices.Clone(req.Context.Summary[i].Sources)
+		}
 	}
 	return req
 }
