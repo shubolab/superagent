@@ -21,6 +21,7 @@ type state struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
 	done          chan struct{}
+	lifecycle     *runLifecycle
 
 	mu          sync.Mutex
 	finishedAt  time.Time
@@ -151,6 +152,7 @@ func (s *state) publishFinishedLocked(cleanup contract.CleanupStatus) {
 		s.cancel()
 	}
 	s.releasePermitLocked()
+	s.completeRunHookLocked()
 	close(s.done)
 }
 
