@@ -129,10 +129,16 @@ func NewRunID(namespace string) contract.RunID {
 }
 
 func Owns(namespace string, id contract.RunID) bool {
-	suffix, ok := strings.CutPrefix(string(id), namespace+".")
-	return ok && len(suffix) == 32 && strings.IndexFunc(suffix, func(r rune) bool {
-		return (r < 'a' || r > 'f') && (r < '0' || r > '9')
-	}) < 0
+	if len(id) != len(namespace)+33 || !strings.HasPrefix(string(id), namespace) || id[len(namespace)] != '.' {
+		return false
+	}
+	for i := len(namespace) + 1; i < len(id); i++ {
+		c := id[i]
+		if (c < 'a' || c > 'f') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Store) NewRunID() contract.RunID    { return NewRunID(s.namespace) }
@@ -292,8 +298,13 @@ func validDigest(value string) bool {
 	if len(value) != 64 {
 		return false
 	}
-	_, err := hex.DecodeString(value)
-	return err == nil
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func storageError(err error) error {
