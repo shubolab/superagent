@@ -137,6 +137,10 @@ type ToolEvent struct {
 	Tool   ToolRef
 	Status ToolStatus `json:",omitempty"`
 	Code   string     `json:",omitempty"`
+	// Target 是工具声明的简短操作目标，仅在宿主启用预览时提供。
+	Target string `json:",omitempty"`
+	// Preview 是工具完成后的简要结果，完整回执仍以消息为准。
+	Preview string `json:",omitempty"`
 }
 
 type CleanupStatus string

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -13,13 +14,21 @@ import (
 )
 
 type Config struct {
-	Client       *sdk.Client
-	Sessions     []sdk.SessionID // Explicit sessions to open at startup.
-	ListSessions func(context.Context) ([]files.Summary, error)
-	Store        sdk.SessionConfig
-	Request      sdk.StartRequest
-	ModelID      string
-	Workspace    string
+	PermissionMode string // 新编程会话的默认权限，不包含 Bypass。
+	Theme          string // auto、light、dark 或 none。
+	Bypass         bool   // 只为启动时选中的会话跳过交互审批。
+	MentionRoot    *os.Root
+	ContextTokens  uint64
+	Approvals      <-chan Approval
+	Client         *sdk.Client
+	Sessions       []sdk.SessionID // Explicit sessions to open at startup.
+	ListSessions   func(context.Context) ([]files.Summary, error)
+	Store          sdk.SessionConfig
+	Request        sdk.StartRequest
+	ModelID        string
+	Workspace      string
+	ConfigPath     string
+	Settings       string // 脱敏后的生效配置，仅供本地查看。
 }
 
 type services struct {
@@ -33,53 +42,92 @@ type services struct {
 }
 
 type app struct {
-	cfg      Config
-	services services
-	ctx      context.Context
-	inbox    chan notification
-	views    []*view
-	selected int
-	exiting  bool
-	color    bool
-	picker   *sessionPicker
+	confirmBypass bool
+	bypassShown   bool
+	approvals     []Approval
+	help          *helpPage
+	cfg           Config
+	services      services
+	ctx           context.Context
+	inbox         chan notification
+	views         []*view
+	selected      int
+	exiting       bool
+	color         bool
+	palette256    bool
+	picker        *sessionPicker
+
+	exitRequested bool
+	exitKey       keyKind
+	exitAt        time.Time
 }
 
 type view struct {
-	id         sdk.SessionID
-	title      string
-	updated    time.Time
-	session    *sdk.Session
-	draft      composer
-	scroll     viewport
-	history    []string
-	status     string
-	ready      bool
-	creating   bool
-	sendOnLoad bool
-	unsent     bool
-	op         *operation
+	mention         *mentionMenu
+	reader          *outputReader
+	id              sdk.SessionID
+	title           string
+	updated         time.Time
+	session         *sdk.Session
+	draft           composer
+	stash           composer
+	permission      permissionMode
+	allowedCommands map[string]bool
+	search          *historySearch
+	beforeRecall    composer
+	recallIndex     int
+	cleared         string
+	inputWidth      int
+	commandIndex    int
+	commandsHidden  bool
+	escapeAt        time.Time
+	prefixAt        time.Time
+	scroll          viewport
+	history         []block
+	wrapped         [][]segment
+	wrappedWidth    int
+	details         bool
+	firstVersion    uint64
+	loadingOlder    bool
+	olderFailed     bool
+	queue           []string
+	steering        sdk.RunID
+	notice          string
+	status          string
+	ready           bool
+	creating        bool
+	sendOnLoad      string
+	unsent          bool
+	op              *operation
 }
 
 type operation struct {
-	id              sdk.RunID
-	input           string
-	startCancel     context.CancelFunc
-	observeCancel   context.CancelFunc
-	run             *sdk.Run
-	cancelRequested bool
-	cancelSent      bool
-	unknown         bool
-	waiting         bool
-	saving          bool
-	saveReady       bool
-	recovered       bool
-	terminal        *sdk.Result
-	finalLines      []string
-	seq             uint64
-	preview         []activityEntry
-	previewBytes    int
-	truncated       bool
-	interrupted     bool
+	started, pausedAt, toolAt time.Time
+	paused                    time.Duration
+	lastEvent                 sdk.EventKind
+	gitOnce                   map[sdk.ToolRef]string
+	editPreviews              map[sdk.CallID][]segment
+	id                        sdk.RunID
+	input                     string
+	startCancel               context.CancelFunc
+	observeCancel             context.CancelFunc
+	run                       *sdk.Run
+	cancelRequested           bool
+	cancelSent                bool
+	unknown                   bool
+	waiting                   bool
+	saving                    bool
+	saveReady                 bool
+	recovered                 bool
+	terminal                  *sdk.Result
+	final                     []block
+	seq                       uint64
+	preview                   []activityEntry
+	previewBytes              int
+	truncated                 bool
+	interrupted               bool
+	reconnecting              bool
+	missing                   uint64
 }
 
 type target struct {
@@ -92,6 +140,7 @@ type notification struct {
 	value any
 }
 
+type observationResumed struct{}
 type observationEnded struct{}
 type waitReply struct {
 	result sdk.Result
@@ -103,6 +152,7 @@ type saveReply struct {
 	err     error
 }
 type cancelReply struct{ err error }
+type steerReply struct{ err error }
 
 func open(ctx context.Context, cfg Config) (*app, error) {
 	if cfg.Client == nil || cfg.Request.Model == "" {
@@ -121,23 +171,139 @@ func open(ctx context.Context, cfg Config) (*app, error) {
 		if id == "" || a.viewIndex(id) >= 0 {
 			return nil, sdk.ErrInvalidConfiguration
 		}
-		a.views = append(a.views, &view{id: id, title: string(id), status: "读取中"})
+		a.views = append(a.views, &view{id: id, title: string(id), status: "读取中", permission: a.initialPermission()})
 	}
 	if len(a.views) == 0 {
 		a.newSession()
+	}
+	if cfg.Bypass {
+		if !a.coding() || cfg.Workspace == "" {
+			return nil, sdk.ErrInvalidConfiguration
+		}
+		a.views[a.selected].permission = bypass
 	}
 	return a, nil
 }
 
 func (a *app) key(key keyEvent) {
+	if key.kind != a.exitKey || a.help != nil || a.picker != nil || len(a.approvals) > 0 {
+		a.exitAt = time.Time{}
+	}
+	if key.kind == interrupt && (a.help != nil || a.picker != nil || a.pendingApproval() != nil) {
+		key.kind = cancelRun
+	}
+	if a.confirmBypass {
+		a.bypassKey(key)
+		return
+	}
+	if a.handleApproval(key) {
+		return
+	}
+	if a.help != nil {
+		switch key.kind {
+		case cancelRun, submit, showHelp:
+			a.help = nil
+			return
+		case pageUp, pageDown, followLatest:
+			a.help.move(key.kind)
+			return
+		default:
+			a.help = nil
+			if key.kind == insert && key.text == "?" && !key.pasted {
+				return
+			}
+		}
+	}
 	if a.picker != nil {
 		a.pickerKey(key)
 		return
 	}
 	v := a.views[a.selected]
+	defer a.refreshMention(v)
+	if v.reader != nil && key.kind != newSession && key.kind != switchSession && key.kind != listSessions {
+		if key.kind == interrupt {
+			key.kind = cancelRun
+		}
+		a.outputKey(v, key.kind)
+		return
+	}
+	if v.details {
+		switch key.kind {
+		case cancelRun:
+			v.details, v.wrappedWidth = false, 0
+			return
+		case insert, reverseSearch:
+			if key.text != "?" || key.pasted {
+				v.details, v.wrappedWidth = false, 0
+			}
+		case submit:
+			return
+		}
+	}
+	if v.search != nil {
+		a.searchKey(v, key)
+		return
+	}
+	if key.kind != cancelRun {
+		v.escapeAt = time.Time{}
+	}
+	if key.kind == toggleStash && time.Since(v.prefixAt) < 2*time.Second {
+		key.kind = steer
+	}
+	v.prefixAt = time.Time{}
+	if key.kind == interrupt || key.kind == quit {
+		if key.kind == interrupt && v.interruptible() {
+			a.cancelCurrent(v)
+			return
+		}
+		if len(v.draft.draft) == 0 {
+			a.confirmExit(key.kind)
+			return
+		}
+		a.exitAt = time.Time{}
+		if key.kind == interrupt {
+			if v.editable() {
+				v.clearDraft()
+			}
+			return
+		}
+		key.kind = deleteForward
+	}
+	if a.mentionKey(v, key) {
+		return
+	}
+	if v.commandKey(&key) {
+		return
+	}
 	switch key.kind {
+	case prefixKey:
+		v.prefixAt = time.Now()
+	case cycleMode:
+		a.cycleMode()
+	case toggleBypass:
+		if v.permission == bypass {
+			a.cycleMode()
+		} else if !a.coding() || a.cfg.Workspace == "" {
+			v.notice = "Bypass 需要使用 -coding -workspace <项目目录> 启动"
+		} else {
+			a.confirmBypass, a.bypassShown = true, false
+		}
+	case reverseSearch:
+		if v.editable() {
+			v.search = &historySearch{}
+			a.filterHistory(v)
+		}
+	case toggleStash:
+		if v.editable() {
+			v.draft, v.stash = v.stash, v.draft
+			v.resetRecall()
+		}
+	case showHelp, showConfig:
+		a.help = &helpPage{viewport: viewport{pinned: true}, settings: key.kind == showConfig}
+	case showOutput:
+		a.outputKey(v, key.kind)
 	case switchSession:
-		if len(a.cfg.Sessions) > 1 && a.selected < len(a.cfg.Sessions) {
+		if a.showTabs() {
 			a.selected = (a.selected + 1) % len(a.cfg.Sessions)
 		} else {
 			a.openPicker()
@@ -147,51 +313,156 @@ func (a *app) key(key keyEvent) {
 	case listSessions:
 		a.openPicker()
 	case submit:
-		if v.ready && v.op == nil {
-			switch strings.TrimSpace(v.draft.text()) {
-			case "/new":
-				v.draft = composer{}
-				a.newSession()
-				return
-			case "/sessions":
-				v.draft = composer{}
-				a.openPicker()
-				return
-			}
+		if v.steering != "" {
+			return
+		}
+		if pos := v.draft.cursor; v.editable() && pos > 0 && v.draft.draft[pos-1] == '\\' {
+			v.draft.edit(keyEvent{kind: backspace})
+			v.editDraft(keyEvent{kind: insert, text: "\n"})
+			return
 		}
 		a.submit(a.selected)
+	case steer:
+		if a.coding() && (strings.HasPrefix(v.draft.text(), "!") || v.op != nil && strings.HasPrefix(v.op.input, "!")) {
+			a.submit(a.selected)
+		} else {
+			a.steer(v)
+		}
+	case reconnect:
+		if op := v.op; op != nil && op.interrupted && op.terminal == nil && op.run != nil {
+			op.interrupted, op.reconnecting = false, true
+			a.observeRun(target{a.selected, op.id}, op)
+		}
 	case cancelRun:
-		v.sendOnLoad = false
-		a.stop(v)
+		if a.coding() && strings.HasPrefix(v.draft.text(), "!") {
+			v.draft.replace(strings.TrimPrefix(v.draft.text(), "!"))
+			v.resetRecall()
+			return
+		}
+		if v.interruptible() {
+			a.cancelCurrent(v)
+		} else if v.editable() && len(v.draft.draft) > 0 {
+			if time.Since(v.escapeAt) < doubleKeyDelay {
+				v.clearDraft()
+			} else {
+				v.escapeAt = time.Now()
+			}
+		}
+	case toggleTools:
+		v.details = !v.details
+		v.wrappedWidth = 0
 	case pageUp, pageDown, followLatest:
+		top := v.scroll.top
 		v.scroll.move(key.kind)
+		if key.kind == pageUp && v.scroll.top == 0 && v.firstVersion > 1 && !v.loadingOlder {
+			v.loadingOlder, v.olderFailed, v.scroll.pinned = true, false, true
+			go a.loadOlder(a.selected, v.session, v.firstVersion-1, max(0, v.scroll.height-2-top))
+		}
 	default:
-		if v.ready && v.op == nil {
-			v.draft.edit(key)
+		if v.editable() {
+			if key.kind == insert && key.text == "?" && !key.pasted && len(v.draft.draft) == 0 {
+				a.help = &helpPage{viewport: viewport{pinned: true}}
+				return
+			}
+			v.editDraft(key)
 		}
 	}
 }
 
-func (a *app) submit(index int) {
-	v := a.views[index]
+func (v *view) interruptible() bool {
+	return v.sendOnLoad != "" || v.op != nil && v.op.terminal == nil && (v.op.startCancel != nil || v.op.run != nil)
+}
+
+func (a *app) cancelCurrent(v *view) {
+	if v.sendOnLoad != "" {
+		v.restoreInput(v.sendOnLoad)
+		v.sendOnLoad = ""
+	}
+	a.stop(v)
+}
+
+func (v *view) editable() bool {
+	if v.steering != "" {
+		return false
+	}
 	if !v.ready {
+		return v.creating
+	}
+	op := v.op
+	return op == nil || op.startCancel != nil || op.waiting || op.saving
+}
+
+func (v *view) restoreInput(input string) {
+	if len(v.draft.draft) == 0 && len(v.queue) == 0 {
+		v.draft.replace(input)
+	} else {
+		v.queue = append([]string{input}, v.queue...)
+	}
+}
+
+func (a *app) steer(v *view) {
+	op := v.op
+	if op == nil || op.run == nil || !op.waiting || op.cancelRequested || op.unknown || v.steering != "" {
 		return
 	}
+	text := v.draft.text()
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	v.steering, v.notice = op.id, "正在补充本轮要求"
+	target, run := target{a.selected, op.id}, op.run
+	go func() {
+		ctx, cancel := context.WithTimeout(a.ctx, 3*time.Second)
+		defer cancel()
+		a.post(target, steerReply{run.Steer(ctx, text)})
+	}()
+}
+
+func (a *app) submit(index int) {
+	v := a.views[index]
 	if v.op != nil {
 		switch {
 		case v.op.saveReady && !v.op.saving && v.status == "待保存":
 			a.save(target{index, v.op.id}, v)
+			return
 		case v.status == "可继续" || v.status == "原进程占用":
 			a.resume(v)
+			return
 		}
+	}
+	if !v.editable() {
 		return
 	}
 	input := v.draft.text()
-	if strings.TrimSpace(input) == "" {
+	if a.coding() && strings.HasPrefix(input, "!") && strings.TrimSpace(input[1:]) == "" {
 		return
 	}
+	if strings.TrimSpace(input) == "" {
+		if v.op == nil && v.ready && len(v.queue) > 0 {
+			a.next(index)
+		}
+		return
+	}
+	v.resetRecall()
+	v.draft, v.notice, v.cleared = composer{}, "", ""
+	if v.op != nil || v.creating || len(v.queue) > 0 {
+		v.queue = append(v.queue, input)
+		return
+	}
+	a.start(index, input)
+}
+
+func (a *app) next(index int) {
+	v := a.views[index]
+	input := v.queue[0]
+	v.queue = v.queue[1:]
+	a.start(index, input)
+}
+
+func (a *app) start(index int, input string) {
+	v := a.views[index]
 	if v.session == nil {
-		v.ready, v.creating, v.sendOnLoad, v.status = false, true, true, "创建中"
+		v.ready, v.creating, v.sendOnLoad, v.status = false, true, input, "创建中"
 		go a.loadSession(index, v.id)
 		return
 	}
@@ -201,12 +472,18 @@ func (a *app) submit(index int) {
 	v.updated = time.Now()
 	ctx, cancel := context.WithCancel(a.ctx)
 	id := v.session.NewRunID()
-	v.op = &operation{id: id, input: input, startCancel: cancel}
-	v.draft, v.status = composer{}, "启动中"
-	v.scroll.pinned = false
+	v.op = &operation{id: id, input: input, startCancel: cancel, started: time.Now()}
+	v.status = "启动中"
 	target := target{index, id}
 	session := v.session
 	req := a.cfg.Request
+	if a.coding() && strings.HasPrefix(input, "!") {
+		req.Model = "terminal-shell"
+		req.Tools = []sdk.ToolRef{"command"}
+		req.Instruction = input
+	} else if v.permission == planOnly {
+		req.Instruction += " 当前会话为计划模式。只能读取文件、搜索和提供方案，禁止修改文件或执行命令。"
+	}
 	req.ID, req.Input = id, sdk.UserMessage{Text: input}
 	go func() {
 		for update := range a.services.start(session, ctx, req) {
@@ -256,23 +533,58 @@ func (a *app) apply(n notification) {
 	}
 	v := a.views[n.index]
 	switch value := n.value.(type) {
+	case mentionReply:
+		v.applyMention(value)
+		return
+	case steerReply:
+		if n.id == v.steering {
+			v.steering = ""
+			if value.err == nil {
+				v.resetRecall()
+				v.draft, v.notice, v.cleared = composer{}, "", ""
+				if v.op != nil && v.op.id == n.id && v.op.terminal == nil {
+					v.notice = "本轮已接收补充要求"
+				}
+			} else {
+				v.notice = "未能补充本轮，已保留草稿"
+			}
+		}
+		return
+	case outputReply:
+		if v.reader == value.reader {
+			v.reader.content = value.content
+			v.reader.err = value.err
+			v.reader.loading = false
+		}
+		return
+	case olderReply:
+		v.prepend(value)
+		return
 	case historyReply:
 		if value.err != nil {
 			v.status = "历史不可用"
 			if v.creating {
 				v.ready, v.status = true, "创建失败"
+				if v.sendOnLoad != "" {
+					v.restoreInput(v.sendOnLoad)
+				}
 			}
-			v.creating, v.sendOnLoad = false, false
+			v.creating, v.sendOnLoad = false, ""
 		} else {
-			v.session, v.history, v.status = value.session, value.lines, "核对中"
+			v.session, v.history, v.firstVersion, v.status = value.session, value.blocks, value.first, "核对中"
+			v.wrappedWidth = 0
 		}
 		return
 	case pendingReply:
 		send := v.sendOnLoad
-		v.creating, v.sendOnLoad = false, false
+		v.creating, v.sendOnLoad = false, ""
 		a.showPending(n.index, v, value)
-		if send && !a.exiting && v.op == nil {
-			a.submit(n.index)
+		if send != "" && !a.exiting {
+			if v.op == nil {
+				a.start(n.index, send)
+			} else {
+				v.restoreInput(send)
+			}
 		}
 		return
 	}
@@ -286,13 +598,14 @@ func (a *app) apply(n notification) {
 			a.admission(n.target, v, value)
 		}
 	case sdk.Event:
-		if value.RunID == n.id && op.terminal == nil && value.Seq > op.seq {
-			op.seq = value.Seq
+		if value.RunID == n.id && op.terminal == nil {
 			op.observe(value)
 		}
+	case observationResumed:
+		op.reconnecting = false
 	case observationEnded:
 		if op.terminal == nil {
-			op.interrupted = true
+			op.interrupted, op.reconnecting = true, false
 		}
 	case waitReply:
 		a.finish(n.target, v, value)
@@ -310,14 +623,20 @@ func (a *app) apply(n notification) {
 		}
 		var outcome sdk.RunOutcome
 		if value.turn != nil {
-			lines := withRunOutcome(messageLines(value.turn.Messages), value.turn.Outcome, nil)
-			v.history = historyTail(v.history, lines)
+			v.history = append(v.history, turnBlocks(value.turn.Messages, value.turn.Outcome, value.turn.Stop)...)
 			outcome = value.turn.Outcome
 		} else {
-			v.history = historyTail(v.history, op.finalLines)
+			v.history = append(v.history, op.final...)
 			outcome = op.terminal.Outcome
 		}
+		v.wrappedWidth = 0
 		v.status, v.op = outcomeLabel(outcome), nil
+		if len(v.draft.draft) == 0 {
+			v.notice = ""
+		}
+		if !a.exiting && outcome == sdk.Succeeded && !op.cancelRequested && len(v.queue) > 0 {
+			a.next(n.index)
+		}
 	case cancelReply:
 		if op.terminal == nil {
 			if value.err != nil {
@@ -361,12 +680,16 @@ func (a *app) admission(target target, v *view, update sdk.StartUpdate) {
 			a.checkAdmission(target, v)
 			return
 		}
-		v.draft.replace(op.input)
+		v.restoreInput(op.input)
 		v.op = nil
 		if a.exiting && errors.Is(update.Err, context.Canceled) {
 			v.unsent = true
 		}
 		switch {
+		case errors.Is(update.Err, sdk.ErrSessionHistoryLimit):
+			v.status = "历史超出输入上限"
+		case errors.Is(update.Err, sdk.ErrSessionCapacity):
+			v.status = "会话容量已满"
 		case errors.Is(update.Err, sdk.ErrScheduleQueueFull):
 			v.status = "队列已满"
 		case errors.Is(update.Err, sdk.ErrScheduleQueueTimeout), errors.Is(update.Err, context.DeadlineExceeded):
@@ -408,7 +731,7 @@ func (a *app) checkAdmission(target target, v *view) {
 func (a *app) observeRun(target target, op *operation) {
 	ctx, cancel := context.WithCancel(a.ctx)
 	op.observeCancel = cancel
-	run := op.run
+	run, reconnecting := op.run, op.reconnecting
 	go func() {
 		defer cancel()
 		stream, err := a.services.observe(run, ctx)
@@ -417,6 +740,9 @@ func (a *app) observeRun(target target, op *operation) {
 			return
 		}
 		defer stream.Close()
+		if reconnecting && !a.post(target, observationResumed{}) {
+			return
+		}
 		for {
 			event, err := stream.Recv()
 			if err != nil {
@@ -471,7 +797,10 @@ func (a *app) finish(target target, v *view, reply waitReply) {
 	}
 	op.terminal = &reply.result
 	op.saveReady = true
-	op.finalLines = withRunOutcome(messageLines(reply.result.Messages), reply.result.Outcome, reply.result.Stop)
+	op.final = turnBlocks(reply.result.Messages, reply.result.Outcome, reply.result.Stop)
+	if summary := op.summary(time.Now()); summary != "" {
+		op.final = append(op.final, block{kind: infoBlock, text: summary})
+	}
 	op.preview, op.interrupted, op.truncated = nil, false, false
 	if op.observeCancel != nil {
 		op.observeCancel()

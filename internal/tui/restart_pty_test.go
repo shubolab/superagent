@@ -383,7 +383,7 @@ func (p *restartProcess) stop(force bool) {
 			p.t.Fatal(err)
 		}
 	} else {
-		p.send("\x04")
+		p.send("\x04\x04")
 	}
 	select {
 	case err := <-p.done:

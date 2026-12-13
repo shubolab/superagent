@@ -1,6 +1,7 @@
 # 有限模型重试
 
-默认只发送一次。宿主可为一个 Runner 显式启用：
+默认只发送一次。终端通过[用户配置](configuration.md)的 `model_retries` 设置额外重试次数，或用 `-model-retries` 临时覆盖。
+SDK 宿主可为一个 Runner 显式启用重试。
 
 ```go
 runnerConfig.ModelRetry = &superagent.ModelRetryPolicy{
@@ -38,4 +39,5 @@ flowchart TD
 | 取消或原 Run 到期 | `Cancelled` / `run_cancelled` 或 `TimedOut` / `run_deadline` |
 | 在途请求或退避期间重启 | `Failed` / `model_step_interrupted`，不恢复重发 |
 
-供应商适配器和自定义 wrapper 每次调用只能发送一个外部生成请求，须关闭其内部重试。工具调用与副作用恢复规则沿用原有边界。压缩仍不支持可恢复 Run。
+供应商适配器和自定义 wrapper 每次调用只能发送一个外部生成请求，须关闭其内部重试。工具调用与副作用恢复规则沿用原有边界。
+[可恢复的上下文压缩](../specs/context-compaction-contract.md#可恢复-run)会保留已选摘要和原文引用。摘要在途或退避时重启，同样停止且不重发。

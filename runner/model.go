@@ -9,6 +9,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/shubolab/superagent/internal/contextview"
 	"github.com/shubolab/superagent/internal/contract"
 	"github.com/shubolab/superagent/mesh"
 )
@@ -47,7 +48,10 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 	}
 
 	committedIDs := make(map[contract.CallID]struct{})
-	for _, message := range s.messages {
+	s.mu.Lock()
+	prior := s.messages
+	s.mu.Unlock()
+	for _, message := range prior {
 		if message.Assistant != nil {
 			for _, call := range message.Assistant.ToolCalls {
 				committedIDs[call.CallID] = struct{}{}
@@ -70,6 +74,7 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 			return
 		}
 		s.step = step
+		s.applySteersLocked()
 		committed := s.messages
 		s.mu.Unlock()
 		req := r.modelRequest(s, committed, step, balance.Output)
@@ -124,6 +129,13 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 		}
 		reply, output := r.modelReply(s, subject, req, input, &balance, committedIDs)
 		if reply == nil {
+			s.mu.Lock()
+			rebuild := len(s.steers) > 0 && s.runningLocked()
+			s.mu.Unlock()
+			if rebuild {
+				step--
+				continue
+			}
 			return
 		}
 		balance.Output -= output
@@ -151,6 +163,21 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 				}
 			}
 		}
+		if reply.Finish == contract.ModelFinishStop && len(s.steers) != 0 {
+			// 模型尚未看到本轮补充，保留这条回复并继续请求。
+			s.messages = append(s.messages, contract.Message{Assistant: assistant})
+			s.applySteersLocked()
+			if s.checkpoint != nil {
+				s.checkpoint.data.Step = step + 1
+				if !s.saveLocked() {
+					s.mu.Unlock()
+					return
+				}
+			}
+			s.events.publish(contract.Event{Kind: contract.EventMessageCompleted, Step: step, Message: &contract.AssistantPreview{Text: reply.Text}})
+			s.mu.Unlock()
+			continue
+		}
 		if reply.Finish == contract.ModelFinishStop {
 			s.finishLocked(contract.Succeeded, assistant, s.usage, nil)
 			s.mu.Unlock()
@@ -158,7 +185,7 @@ func (r *Runner) generate(s *state, subject contract.SubjectID) {
 		}
 		preview := &contract.AssistantPreview{Text: reply.Text}
 		for _, call := range assistant.ToolCalls {
-			preview.Calls = append(preview.Calls, contract.ToolEvent{CallID: call.CallID, Tool: call.Tool})
+			preview.Calls = append(preview.Calls, *r.toolEvent(s, call, nil))
 			committedIDs[call.CallID] = struct{}{}
 		}
 		s.events.publish(contract.Event{Kind: contract.EventMessageCompleted, Step: step, Message: preview})
@@ -191,6 +218,11 @@ func (r *Runner) validatePendingContinuation(s *state, subject contract.SubjectI
 	s.mu.Unlock()
 	if policy, ok := r.contextPolicies[req.Model]; ok {
 		req.Context = &contract.ModelContextOptions{MaxOutputTokens: policy.MaxOutputTokens}
+		if c := s.compaction; c != nil {
+			req.Messages = c.view.Messages(contextview.Blocks(req.Messages, s.request.PinnedHistory))
+			req.Context.Summary = c.view.Summary
+			req = measurementSnapshot(req)
+		}
 	}
 	validator, ok := r.devices.(mesh.ContinuationValidator)
 	if !ok {
@@ -204,7 +236,10 @@ func (r *Runner) modelReply(s *state, subject contract.SubjectID, req contract.M
 		s.failModel(contract.Failed, contract.StopModelFailure, 0)
 		return nil, 0
 	}
-	stream, err := r.openModel(s, subject, req, input, balance)
+	stream, err := r.openModel(s, subject, req, input, balance, false)
+	if errors.Is(err, errMessageVersionChanged) {
+		return nil, 0
+	}
 	if err != nil || stream == nil {
 		if stream != nil {
 			_ = stream.Close()

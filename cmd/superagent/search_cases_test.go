@@ -73,7 +73,7 @@ func commandSignalExit(t *testing.T, binary string) {
 		t.Fatal("active Run has no reservation")
 	}
 	id := idx.Pending.Request.ID
-	old.send("\tqueue-b\r")
+	old.send("\x1b\tqueue-b\r")
 	old.expect("[乙 · 排队中]")
 	must(t, old.cmd.Process.Signal(syscall.SIGTERM))
 	if err := old.exited(); err != nil || !strings.Contains(old.tail, "乙 · 未发送") {
@@ -103,7 +103,7 @@ func commandRecoveryModelBinding(t *testing.T, binary string) {
 
 	changed := s.startPair("", []string{"-model", "different-model", "-state-dir", s.state})
 	changed.expect("[甲 · 待核对]", "    乙\r\n", "RunID "+string(id))
-	changed.send("\r\tnew-session\r")
+	changed.send("\r\x1b\tnew-session\r")
 	s.wire.next("new-session").answer("new-model-ready")
 	changed.expect("[乙 · 已完成]", "new-model-ready")
 	s.index("甲", 0, id)
@@ -137,7 +137,7 @@ func searchCommandWorkspace(t *testing.T, binary string) {
 	s := newSearchCase(t, binary)
 	named := s.startArgs("", []string{"-model", "loopback-search", "-state-dir", s.state, "-session-a", "计划", "-session-b", "笔记"})
 	named.expect("[计划]    笔记\r\n")
-	named.send("\t")
+	named.send("\x1b\t")
 	named.expect("计划    [笔记]\r\n")
 	named.stop(false)
 
@@ -168,7 +168,7 @@ func searchCommandWorkspace(t *testing.T, binary string) {
 	if resolved.Receipts[0].RunID != oldID || resolved.Receipts[1].RunID != pending || s.checkpoint(pending).Result.Stop.Code != sdk.StopModelInterrupted {
 		t.Fatalf("text-mode checkpoints changed: %+v", resolved)
 	}
-	search.send("\tnew-ready\r")
+	search.send("\x1b\tnew-ready\r")
 	resp := s.wire.next("new-ready")
 	checkTools(t, resp.request, true)
 	resp.answer("search-ready")
@@ -252,7 +252,7 @@ func searchTwoSteps(t *testing.T, binary string) {
 	if len(entries) != 0 {
 		t.Fatal("tool dispatched before ModelCompleted")
 	}
-	app.send("\t")
+	app.send("\x1b\t")
 	app.expect("[乙]")
 	release()
 	next := s.wire.next("find-a")
@@ -260,15 +260,15 @@ func searchTwoSteps(t *testing.T, binary string) {
 	if report.Coverage != "complete" || report.ScannedBytes != 13 || len(report.Matches) != 1 || report.Matches[0].Preview != "status=ready" {
 		t.Fatalf("unexpected real-file report: %+v", report)
 	}
-	app.send("\t")
-	app.expect("[甲 · 运行中]", "工具 · search", "已结束 · 待确认")
+	app.send("\x1b\t")
+	app.expect("[甲 · 运行中]", "Search(", "已结束 · 待确认")
 	next.answer("answer-a")
 	frame := app.expect("[甲 · 已完成]", "docs/health.txt", "完整 · 1 命中 · 13 字节", "第 1 行 · status=ready")
-	if strings.Count(frame, "工具 · search") != 1 {
+	if strings.Count(frame, "Search(") != 1 {
 		t.Fatalf("duplicated tool entry: %s", frame)
 	}
-	app.send("\t")
-	rejectFrame(t, app.expect("[乙]"), "工具 · search")
+	app.send("\x1b\t")
+	rejectFrame(t, app.expect("[乙]"), "Search(")
 	s.index("乙", 0, "")
 	id := s.index("甲", 1, "").Receipts[0].RunID
 	_, original := s.receipt("a1")
@@ -377,13 +377,13 @@ func searchRunBudget(t *testing.T, binary string) {
 	if report := next.report(t, "first"); report.ScannedBytes != scanLimit || report.Reason != "scan_limit" {
 		t.Fatalf("search did not spend original scan balance: %+v", report)
 	}
-	app.send("\tb-can-run\r")
+	app.send("\x1b\tb-can-run\r")
 	b := s.wire.next("b-can-run")
 	b.answer("b-independent")
 	app.expect("[乙 · 已完成]", "b-independent")
 	next.search("second", "docs/health.txt", "status")
 	app.expect("甲 · 预算已用尽", "[乙 · 已完成]")
-	app.send("\t")
+	app.send("\x1b\t")
 	frame := app.expect("[甲 · 预算已用尽]", "Run · 预算已用尽 · 扫描预算", "部分覆盖 · 扫描上限")
 	rejectFrame(t, frame, "second")
 	id := s.index("甲", 1, "").Receipts[0].RunID
@@ -401,7 +401,7 @@ func searchRunBudget(t *testing.T, binary string) {
 	}
 	app.stop(false)
 	reopened := s.start(s.workspace, "")
-	reopened.expect("[甲]", "Run · 预算已用尽", "部分覆盖 · 扫描上限")
+	reopened.expect("[甲]", "Run · 预算已用尽 · 扫描预算（1048576 字节）", "部分覆盖 · 扫描上限")
 	reopened.stop(false)
 	s.wire.count("budget-a", 2)
 	s.wire.count("b-can-run", 1)

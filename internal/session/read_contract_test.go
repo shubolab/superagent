@@ -49,7 +49,7 @@ func readContractCommit(t *testing.T, ctx context.Context, s *Store, input strin
 	id := s.NewRunID()
 	messages := []contract.Message{{User: &contract.UserMessage{Text: input}},
 		{Assistant: &contract.AssistantMessage{Text: "reply " + input}}}
-	digest, err := resultDigest(contract.Succeeded, messages)
+	digest, err := api.ResultDigest(contract.Succeeded, messages, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,5 +307,60 @@ func TestSessionWarmReadsRejectChangedHistory(t *testing.T) {
 				t.Fatalf("window accepted changed history: %v", err)
 			}
 		})
+	}
+}
+
+func TestSessionStopDetailIntegrity(t *testing.T) {
+	ctx := readContractContext(t)
+	s := readContractStore(t, ctx, t.TempDir())
+	b := Backend{s}
+	id := s.NewRunID()
+	input := contract.UserMessage{Text: "hello"}
+	requestDigest := strings.Repeat("a", 64)
+	pending := Pending{FirstVersion: 1, Binding: requestDigest, RequestDigest: requestDigest,
+		Request: contract.StartRequest{ID: id, Recoverable: true, Input: input}}
+	if err := b.Reserve(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	turn := api.Turn{
+		Receipt: api.Receipt{RunID: id, Version: 1}, RequestDigest: requestDigest,
+		Outcome: contract.BudgetExceeded, Messages: []contract.Message{{User: &input}},
+		Stop: &contract.StopDetail{Code: contract.StopContextWindowLimit, Step: 1, LimitTokens: 1234},
+	}
+	digest, err := api.ResultDigest(turn.Outcome, turn.Messages, turn.Stop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn.Digest = digest
+	if err := b.Seal(ctx, turn); err != nil {
+		t.Fatal(err)
+	}
+	record, err := b.LookupCommit(ctx, id)
+	if err != nil || record.Sealed == nil || !reflect.DeepEqual(*record.Sealed, turn) {
+		t.Fatalf("sealed turn = %+v, %v", record.Sealed, err)
+	}
+	record.Sealed.Stop.LimitTokens++
+	if err := b.Seal(ctx, *record.Sealed); !errors.Is(err, ErrContent) {
+		t.Fatalf("changed stop accepted before publish: %v", err)
+	}
+	if receipt, err := b.Publish(ctx, id, digest); err != nil || receipt != turn.Receipt {
+		t.Fatalf("publish = %+v, %v", receipt, err)
+	}
+	if err := b.Seal(ctx, *record.Sealed); !errors.Is(err, ErrContent) {
+		t.Fatalf("changed stop accepted after publish: %v", err)
+	}
+	raw, err := os.ReadFile(s.historyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := bytes.Replace(raw, []byte(`"LimitTokens":1234`), []byte(`"LimitTokens":1235`), 1)
+	if bytes.Equal(raw, changed) {
+		t.Fatal("stop detail missing from committed history")
+	}
+	if _, err := durable.WriteBytes(s.historyPath(), changed); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.ReadTurn(ctx, 1); !errors.Is(err, ErrStorage) {
+		t.Fatalf("tampered stop accepted: %v", err)
 	}
 }

@@ -99,11 +99,19 @@ func TestSlowToolAndObservationIsolation(t *testing.T) {
 			f.first.events <- searchCompleted("", searchCall("c1", "docs/health.txt"))
 			recv(t, ctx, entered)
 			if overflow {
-				if event, err := a.Recv(); err != nil || event.RunID != alpha.ID() || event.Seq != 1 {
-					t.Fatalf("overflow prefix %+v, %v", event, err)
-				}
 				if _, err := a.Recv(); !errors.Is(err, superagent.ErrObserveOverflow) {
 					t.Fatalf("observation overflow = %v", err)
+				}
+				for range 2 {
+					rejoined := observe(t, ctx, alpha)
+					preview := nextEvent(t, rejoined)
+					dispatch := nextEvent(t, rejoined)
+					if preview.Seq != 3 || preview.Message == nil || len(preview.Message.Calls) != 1 ||
+						preview.Message.Calls[0].CallID != "c1" || dispatch.Seq != 4 || dispatch.Tool == nil || dispatch.Tool.CallID != "c1" {
+						t.Fatalf("tool events after large delta = %+v, %+v", preview, dispatch)
+					}
+					preview.Message.Calls[0].CallID = "changed"
+					dispatch.Tool.CallID = "changed"
 				}
 			} else if err := a.Close(); err != nil {
 				t.Fatal(err)

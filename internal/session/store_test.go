@@ -98,7 +98,7 @@ func TestLocalHistory(t *testing.T) {
 		{{User: &contract.UserMessage{Text: strings.Repeat("a", 50)}}, {Assistant: &contract.AssistantMessage{Text: "first reply"}}},
 		latest,
 	} {
-		digest, err := resultDigest(contract.Succeeded, messages)
+		digest, err := api.ResultDigest(contract.Succeeded, messages, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

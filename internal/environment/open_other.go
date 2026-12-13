@@ -22,3 +22,5 @@ func openTakeoverAppend(root *os.Root, name string) (*os.File, error) {
 func takeoverWorkspaceVersion(*Local, context.Context, contract.RunScope) (string, error) {
 	return "", contract.ErrRecoveryUnavailable
 }
+
+func lockDirectory(context.Context, *os.File) error { return os.ErrPermission }

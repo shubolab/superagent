@@ -11,6 +11,14 @@ import (
 
 type WorkspaceConfig = environment.WorkspaceConfig
 
+// CodingConfig 配置本地编程工具的工作区、审批与执行限制。
+type CodingConfig = environment.CodingConfig
+
+// NewCodingWorkspace 返回同一授权环境和配套工具。宿主按工具声明授权并包装执行回执。
+func NewCodingWorkspace(cfg CodingConfig) (EnvironmentProvider, map[ToolRef]LocalToolBinding, error) {
+	return sdk.NewCodingWorkspace(cfg)
+}
+
 // NewLocalReadEnvironment registers host-owned local workspace directory permissions.
 func NewLocalReadEnvironment(workspaces map[WorkspaceRef]WorkspaceConfig) (EnvironmentProvider, error) {
 	return sdk.NewLocalReadEnvironment(workspaces)

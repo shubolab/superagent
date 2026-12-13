@@ -282,7 +282,8 @@ func TestStageCSessionTerminalDeltas(t *testing.T) {
 			result := waitSessionRun(t, ctx, handle, outcome)
 			commitSessionRun(t, ctx, s, handle.ID(), 1)
 			turn, err := s.ReadTurn(ctx, 1)
-			if err != nil || turn.Outcome != outcome || len(turn.Messages) != 3 || len(result.Messages) != 3 ||
+			if err != nil || turn.Outcome != outcome || turn.Stop == nil || result.Stop == nil || *turn.Stop != *result.Stop ||
+				len(turn.Messages) != 3 || len(result.Messages) != 3 ||
 				turn.Messages[0].User == nil || turn.Messages[0].User.Text != "input" || turn.Messages[1].Assistant == nil ||
 				strings.Contains(turn.Messages[1].Assistant.Text, "draft") || turn.Messages[2].Tool == nil ||
 				turn.Messages[2].Tool.Result.CallID != "committed" || turn.Messages[2].Tool.Result.RunID != handle.ID() {

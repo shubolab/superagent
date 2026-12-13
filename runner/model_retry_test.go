@@ -375,7 +375,7 @@ func BenchmarkModelOpen(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				balance := budget
-				got, err := r.openModel(s, "owner", req, n, &balance)
+				got, err := r.openModel(s, "owner", req, n, &balance, false)
 				if err != nil || got == nil {
 					b.Fatal(err)
 				}

@@ -22,22 +22,22 @@ func TestTUIRestartHistory(t *testing.T) {
 	old := startRestartProcess(t, root, "")
 	old.ready()
 	old.send("first-a\r")
-	old.expect("[甲 · 已完成]", "助手 · answer-first-a")
-	old.send("\tfirst-b\r")
-	old.expect("[乙 · 已完成]", "助手 · answer-first-b")
+	old.expect("[甲 · 已完成]", "⏺ answer-first-a")
+	old.send("\x1b\tfirst-b\r")
+	old.expect("[乙 · 已完成]", "⏺ answer-first-b")
 	a1 := checkRestartIndex(t, root, "甲", 1, "").Receipts[0]
 	b1 := checkRestartIndex(t, root, "乙", 1, "").Receipts[0]
 	old.stop(false)
 
 	reopened := startRestartProcess(t, root, "")
-	onlyRestartHistory(t, reopened.expect("[甲]", "    乙\r\n", "你 · first-a", "助手 · answer-first-a"), "first-b")
-	reopened.send("\t")
-	onlyRestartHistory(t, reopened.expect("[乙]", "你 · first-b", "助手 · answer-first-b"), "first-a")
+	onlyRestartHistory(t, reopened.expect("[甲]", "    乙\r\n", "❯ first-a", "⏺ answer-first-a"), "first-b")
+	reopened.send("\x1b\t")
+	onlyRestartHistory(t, reopened.expect("[乙]", "❯ first-b", "⏺ answer-first-b"), "first-a")
 	checkRestartCount(t, root, "model", "", 2)
 	reopened.send("second-b\r")
-	reopened.expect("[乙 · 已完成]", "助手 · answer-second-b")
-	reopened.send("\tsecond-a\r")
-	reopened.expect("[甲 · 已完成]", "助手 · answer-second-a")
+	reopened.expect("[乙 · 已完成]", "⏺ answer-second-b")
+	reopened.send("\x1b\tsecond-a\r")
+	reopened.expect("[甲 · 已完成]", "⏺ answer-second-a")
 	reopened.stop(false)
 
 	for _, record := range []struct {
@@ -73,8 +73,8 @@ func TestTUIRestartHistory(t *testing.T) {
 	}
 	broken := startRestartProcess(t, root, "")
 	broken.expect("[甲 · 历史不可用]", "    乙\r\n")
-	broken.send("\tthird-b\r")
-	broken.expect("[乙 · 已完成]", "助手 · answer-third-b")
+	broken.send("\x1b\tthird-b\r")
+	broken.expect("[乙 · 已完成]", "⏺ answer-third-b")
 	checkRestartIndex(t, root, "乙", 3, "")
 	broken.stop(false)
 	checkRestartCount(t, root, "cancel", "", 0)
@@ -105,12 +105,12 @@ func TestTUIRestartOriginalReceipt(t *testing.T) {
 	checkRestartCount(t, root, "model", id, 1)
 	checkRestartCount(t, root, "query", id, 0)
 	checkRestartCount(t, root, "resume", id, 0)
-	reopened.send("\tb-independent\r")
-	reopened.expect("[乙 · 已完成]", "助手 · answer-b-independent")
+	reopened.send("\x1b\tb-independent\r")
+	reopened.expect("[乙 · 已完成]", "⏺ answer-b-independent")
 	checkRestartIndex(t, root, "乙", 1, "")
 	checkRestartIndex(t, root, "甲", 0, id)
-	reopened.send("\t\r\r")
-	frame = reopened.expect("[甲 · 已完成]", "助手 · answer-tool-a")
+	reopened.send("\x1b\t\r\r")
+	frame = reopened.expect("[甲 · 已完成]", "⏺ answer-tool-a")
 	onlyRestartHistory(t, frame, "old-preview")
 	reopened.stop(false)
 
@@ -155,11 +155,11 @@ func TestTUIRestartTerminalSave(t *testing.T) {
 			if source == "sealed" {
 				reopened.expect("[甲 · 待保存]", "    乙\r\n", "RunID "+string(id), "Enter 重试保存")
 				checkRestartIndex(t, root, "甲", 0, id)
-				reopened.send("\tindependent-b\r")
-				reopened.expect("[乙 · 已完成]", "助手 · answer-independent-b", "甲 · 待保存")
-				reopened.send("\t\r\r")
+				reopened.send("\x1b\tindependent-b\r")
+				reopened.expect("[乙 · 已完成]", "⏺ answer-independent-b", "甲 · 待保存")
+				reopened.send("\x1b\t\r\r")
 			}
-			reopened.expect("[甲 · 已完成]", "助手 · answer-terminal-a")
+			reopened.expect("[甲 · 已完成]", "⏺ answer-terminal-a")
 			receipt := checkRestartIndex(t, root, "甲", 1, "").Receipts[0]
 			if receipt.RunID != id {
 				t.Fatal("supplement replaced original ID")
@@ -167,7 +167,7 @@ func TestTUIRestartTerminalSave(t *testing.T) {
 			reopened.stop(false)
 
 			again := startRestartProcess(t, root, "")
-			frame := again.expect("[甲]", "    乙\r\n", "助手 · answer-terminal-a")
+			frame := again.expect("[甲]", "    乙\r\n", "⏺ answer-terminal-a")
 			if strings.Count(frame, "answer-terminal-a") != 1 || checkRestartIndex(t, root, "甲", 1, "").Receipts[0] != receipt {
 				t.Fatal("history was duplicated or replaced")
 			}
@@ -194,7 +194,7 @@ func TestTUIRestartPureQueue(t *testing.T) {
 			old.ready()
 			old.send("hold-a\r")
 			aID := awaitRestartEvent(t, root, "checkpoint", "").ID
-			old.send("\tqueue-b\r")
+			old.send("\x1b\tqueue-b\r")
 			old.expect("[乙 · 排队中]")
 			starts := restartAudit(t, root, "start", "")
 			bID := starts[1].ID
@@ -206,13 +206,13 @@ func TestTUIRestartPureQueue(t *testing.T) {
 
 			reopened := startRestartProcess(t, root, "")
 			reopened.expect("[甲 · 可继续]", "    乙\r\n", "RunID "+string(aID))
-			reopened.send("\t")
-			onlyRestartHistory(t, reopened.expect("[乙]", "> "), "queue-b")
+			reopened.send("\x1b\t")
+			onlyRestartHistory(t, reopened.expect("[乙]", "❯ "), "queue-b")
 			checkRestartIndex(t, root, "甲", 0, aID)
 			checkRestartIndex(t, root, "乙", 0, "")
 			checkRestartCount(t, root, "model", "", 0)
 			reopened.send("queue-b\r")
-			reopened.expect("[乙 · 已完成]", "助手 · answer-queue-b")
+			reopened.expect("[乙 · 已完成]", "⏺ answer-queue-b")
 			saved := checkRestartIndex(t, root, "乙", 1, "").Receipts[0]
 			if saved.RunID == bID {
 				t.Fatal("new input reused the withdrawn RunID")
@@ -234,7 +234,7 @@ func TestTUIRestartAdmissionBoundary(t *testing.T) {
 			old.ready()
 			old.send("seed-a\r")
 			old.expect("[甲 · 已完成]")
-			old.send("\tgrant-b\r")
+			old.send("\x1b\tgrant-b\r")
 			id := awaitRestartEvent(t, root, "grant-boundary", "").ID
 			pending := checkRestartIndex(t, root, "乙", 0, id).Pending
 			if pending.Attempted != (mode != "reserved") {
@@ -251,17 +251,18 @@ func TestTUIRestartAdmissionBoundary(t *testing.T) {
 			switch mode {
 			case "reserved":
 				reopened.expect("[甲]", "    乙\r\n", "answer-seed-a")
-				reopened.send("\t")
-				reopened.expect("[乙]", "> grant-b")
+				reopened.send("\x1b\t")
+				reopened.expect("[乙]", "❯ grant-b")
+				reopened.send("\x15")
 				checkRestartIndex(t, root, "乙", 0, "")
 			case "admitted":
 				reopened.expect("乙 · 可继续")
-				reopened.send("\t")
+				reopened.send("\x1b\t")
 				reopened.expect("[乙 · 可继续]", "RunID "+string(id))
 				checkRestartIndex(t, root, "乙", 0, id)
 			case "attempted":
 				reopened.expect("乙 · 待核对")
-				reopened.send("\t\r")
+				reopened.send("\x1b\t\r")
 				reopened.expect("[乙 · 待核对]", "RunID "+string(id))
 				checkRestartIndex(t, root, "乙", 0, id)
 			}
@@ -292,7 +293,7 @@ func TestTUIRestartRecoveryGate(t *testing.T) {
 				source = "deadline"
 			}
 			old := startRestartProcess(t, root, source)
-			old.expect("[甲]", "    乙\r\n", "助手 · answer-prior-a")
+			old.expect("[甲]", "    乙\r\n", "⏺ answer-prior-a")
 			old.send(input + "\r")
 			id := awaitRestartEvent(t, root, barrier, "").ID
 			checkRestartIndex(t, root, "甲", 1, id)
@@ -334,7 +335,7 @@ func TestTUIRestartRecoveryGate(t *testing.T) {
 			if mode == "live" || mode == "deadline" || mode == "stopped" {
 				status = "可继续"
 			}
-			reopened.expect("[甲 · "+status+"]", "    乙\r\n", "助手 · answer-prior-a", "RunID "+string(id))
+			reopened.expect("[甲 · "+status+"]", "    乙\r\n", "⏺ answer-prior-a", "RunID "+string(id))
 			baseline := 0
 			if mode == "expired" {
 				baseline = 1
@@ -356,13 +357,13 @@ func TestTUIRestartRecoveryGate(t *testing.T) {
 					t.Fatalf("incorrect recovered terminal: %+v", checkpoint)
 				}
 			default:
-				reopened.send("\t")
+				reopened.send("\x1b\t")
 				reopened.expect("[乙]")
-				reopened.send("\t")
+				reopened.send("\x1b\t")
 				reopened.expect("[甲 · 待核对]", "RunID "+string(id))
 			}
-			reopened.send("\tgate-b\r")
-			reopened.expect("[乙 · 已完成]", "助手 · answer-gate-b")
+			reopened.send("\x1b\tgate-b\r")
+			reopened.expect("[乙 · 已完成]", "⏺ answer-gate-b")
 			checkRestartIndex(t, root, "乙", 1, "")
 			expectedVersion, pending := uint64(1), id
 			if mode == "deadline" || mode == "stopped" {
@@ -427,7 +428,7 @@ func TestTUIRestartResumeQueue(t *testing.T) {
 	old.ready()
 	old.send("hold-a\r")
 	aID := awaitRestartEvent(t, root, "checkpoint", "").ID
-	old.send("\thold-b\r")
+	old.send("\x1b\thold-b\r")
 	var bID sdk.RunID
 	for bID == "" {
 		for _, start := range restartAudit(t, root, "start", "") {
@@ -454,7 +455,7 @@ func TestTUIRestartResumeQueue(t *testing.T) {
 	reopened.expect("[甲 · 可继续]", "乙 · 可继续", "RunID "+string(aID))
 	reopened.send("\r")
 	reopened.expect("[甲 · 恢复中]")
-	reopened.send("\t\r")
+	reopened.send("\x1b\t\r")
 	reopened.expect("[乙 · 恢复排队中]", "RunID "+string(bID))
 	checkRestartCount(t, root, "model", "", 0)
 	reopened.stop(false)
@@ -465,12 +466,12 @@ func TestTUIRestartResumeQueue(t *testing.T) {
 
 	third := startRestartProcess(t, root, "")
 	third.expect("[甲 · 可继续]", "乙 · 可继续")
-	third.send("\t")
+	third.send("\x1b\t")
 	third.expect("[乙 · 可继续]", "RunID "+string(bID))
 	checkRestartIndex(t, root, "乙", 0, bID)
 	checkRestartCount(t, root, "model", bID, 0)
 	third.send("\r")
-	third.expect("[乙 · 已完成]", "助手 · answer-hold-b")
+	third.expect("[乙 · 已完成]", "⏺ answer-hold-b")
 	if checkRestartIndex(t, root, "乙", 1, "").Receipts[0].RunID != bID {
 		t.Fatal("resumed B with a different RunID")
 	}

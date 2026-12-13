@@ -65,7 +65,7 @@ func (s *Session) publish(ctx context.Context, id contract.RunID, result *contra
 	var digest string
 	if result != nil {
 		var err error
-		digest, err = api.ResultDigest(result.Outcome, result.Messages)
+		digest, err = api.ResultDigest(result.Outcome, result.Messages, result.Stop)
 		if err != nil || result.RunID != id {
 			return SessionCommit{}, false, ErrSessionContent
 		}
@@ -99,7 +99,7 @@ func (s *Session) publish(ctx context.Context, id contract.RunID, result *contra
 				return SessionCommit{}, false, ErrSessionContent
 			}
 			expected = api.Receipt{RunID: id, Version: pending.Version + 1, Digest: digest}
-			turn := api.Turn{Receipt: expected, RequestDigest: pending.RequestDigest, Outcome: result.Outcome, Messages: result.Messages}
+			turn := api.Turn{Receipt: expected, RequestDigest: pending.RequestDigest, Outcome: result.Outcome, Stop: result.Stop, Messages: result.Messages}
 			if err := s.store.Seal(ctx, turn); err != nil {
 				return SessionCommit{}, false, err
 			}
@@ -122,9 +122,9 @@ func (s *Session) publish(ctx context.Context, id contract.RunID, result *contra
 }
 
 func verifySealed(pending api.Reservation, turn api.Turn) error {
-	digest, err := api.ResultDigest(turn.Outcome, turn.Messages)
+	digest, err := api.ResultDigest(turn.Outcome, turn.Messages, turn.Stop)
 	if err != nil || turn.Digest != digest || turn.Version != pending.Version+1 || turn.RequestDigest != pending.RequestDigest ||
-		!session.ValidResult(pending, contract.Result{RunID: turn.RunID, Outcome: turn.Outcome, Messages: turn.Messages}) {
+		!session.ValidResult(pending, contract.Result{RunID: turn.RunID, Outcome: turn.Outcome, Stop: turn.Stop, Messages: turn.Messages}) {
 		return ErrSessionStorage
 	}
 	return nil

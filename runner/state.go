@@ -29,6 +29,7 @@ type state struct {
 	events      observationBuffer
 	step        uint32
 	messages    []contract.Message
+	steers      []contract.UserMessage
 	activeCall  contract.CallID
 	stopOutcome contract.RunOutcome
 	stop        *contract.StopDetail
@@ -79,6 +80,7 @@ func (s *state) stopLocked(outcome contract.RunOutcome, code contract.StopCode) 
 }
 
 func (s *state) finishLocked(outcome contract.RunOutcome, answer *contract.AssistantMessage, usage *contract.Usage, stop *contract.StopDetail) {
+	s.applySteersLocked()
 	s.messages = withoutContinuations(s.messages)
 	if d := s.checkpoint; d != nil && d.data.Pending != nil && d.data.Pending.Continuation != nil {
 		d.data.Pending = copyValue(d.data.Pending)

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"time"
 
 	"github.com/shubolab/superagent/internal/contract"
@@ -47,6 +48,7 @@ type checkpoint struct {
 	ReconcileUntil   time.Time
 	Budget, Balance  limits
 	Step             uint32
+	Compaction       *compactionCheckpoint `json:",omitempty"`
 	ModelInFlight    bool
 	ModelAdmitted    bool       `json:",omitempty"`
 	Owner            *ownership `json:",omitempty"`
@@ -54,6 +56,7 @@ type checkpoint struct {
 	ToolResults      []contract.ToolResult
 	Intent           *toolIntent
 	Messages         []contract.Message
+	Steers           []contract.UserMessage `json:",omitempty"`
 	Usage            *contract.Usage
 	StopOutcome      contract.RunOutcome
 	Stop             *contract.StopDetail
@@ -172,6 +175,10 @@ func (r *Runner) remoteBindings(req contract.StartRequest) map[contract.ToolRef]
 }
 
 func (r *Runner) validateRecoveryBindings(c checkpoint) error {
+	policy := r.contextPolicies[c.Request.Model]
+	if (c.Compaction == nil) != (policy.Compaction == nil) || (c.Compaction != nil && !reflect.DeepEqual(c.Compaction.Policy, policy)) {
+		return contract.ErrRecoveryBinding
+	}
 	if !maps.Equal(c.RemoteBindings, r.remoteBindings(c.Request)) || c.ArtifactStoreID != r.recoveryArtifactStore(c.Request) {
 		return contract.ErrRecoveryBinding
 	}
@@ -190,7 +197,7 @@ func (r *Runner) recoveryArtifactStore(req contract.StartRequest) string {
 }
 
 func (r *Runner) validateRecovery(subject contract.SubjectID, req contract.StartRequest) error {
-	if r.recovery == nil || r.contextPolicies[req.Model].Compaction != nil {
+	if r.recovery == nil {
 		return contract.ErrRecoveryUnavailable
 	}
 	if req.Takeover {
@@ -289,6 +296,10 @@ func (r *Runner) startRecoverable(ctx context.Context, subject contract.SubjectI
 		WorkspaceVersion: workspace, Permissions: permissions, Deadline: s.deadline, RemoteBindings: r.remoteBindings(req),
 		ArtifactStoreID:  r.recoveryArtifactStore(req),
 		ReconcileTimeout: r.recovery.ReconcileTimeout, Budget: budget, Balance: budget, Step: 1, Messages: s.messages,
+	}
+	if policy := r.contextPolicies[req.Model]; policy.Compaction != nil {
+		c.Compaction = &compactionCheckpoint{Policy: policy}
+		s.compaction = newCompaction(policy.Compaction)
 	}
 	permit := r.schedulingPermit(ctx, subject, req.ID)
 	if r.scheduler != nil && permit == nil {
@@ -458,6 +469,14 @@ func (r *Runner) recover(ctx context.Context, subject contract.SubjectID, id con
 	}
 	s := newState(record.Request, record.Budget, record.Deadline, r.observeBufferBytes)
 	s.step, s.messages, s.usage = record.Step, record.Messages, copyValue(record.Usage)
+	if record.Compaction != nil {
+		s.compaction, err = record.Compaction.restore(s)
+		if err != nil {
+			s.cancel()
+			return "", err
+		}
+	}
+	s.steers = record.Steers
 	s.stopOutcome, s.stop = record.StopOutcome, record.Stop
 	s.checkpoint = &runCheckpoint{data: record, path: path, lock: lock, resumed: true}
 	if record.Intent != nil {
@@ -496,6 +515,7 @@ func (s *state) saveLocked() bool {
 	if s.checkpointErr != nil {
 		return false
 	}
+	d.data.Steers = s.steers
 	d.data.Messages, d.data.Usage = s.messages, s.usage
 	d.data.Stop, d.data.StopOutcome = s.stop, s.stopOutcome
 	var err error
@@ -549,19 +569,30 @@ func (r *Runner) recoveryPermission(s *state, subject contract.SubjectID, tool c
 // SetArtifactStoreID binds the identity of the durable store during Mesh assembly.
 func (r *Runner) SetArtifactStoreID(id string) { r.artifactStoreID = id }
 
-func (s *state) recordModelIntent(step uint32, balance limits) bool {
-	if s.checkpoint == nil {
-		return true
-	}
+func (s *state) recordModelIntent(step uint32, input uint64, balance *limits, summary bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.runningLocked() {
-		return false
+		return errModelOpenStopped
 	}
-	d := &s.checkpoint.data
-	d.Step, d.ModelInFlight, d.ModelAdmitted, d.Balance = step, true, false, balance
-	d.ReconcileUntil = time.Time{}
-	return s.saveLocked()
+	// 摘要只整理已选定的历史。主请求在实际扣费前必须包含刚接受的用户要求。
+	if !summary && len(s.steers) > 0 {
+		return errMessageVersionChanged
+	}
+	if err := modelAttemptBudget(*balance, input); err != nil {
+		return err
+	}
+	balance.ModelRequests--
+	balance.ModelInput -= input
+	if s.checkpoint != nil {
+		d := &s.checkpoint.data
+		d.Step, d.ModelInFlight, d.ModelAdmitted, d.Balance = step, true, false, *balance
+		d.ReconcileUntil = time.Time{}
+		if !s.saveLocked() {
+			return errModelOpenStopped
+		}
+	}
+	return nil
 }
 
 func (s *state) recordToolIntent(e mesh.EnvironmentRequest, req contract.ToolRequest, balance limits) bool {
@@ -733,7 +764,7 @@ func (r *Runner) reconcileTool(s *state, a *activity, balance *limits, intent to
 	if key.Remote != (contract.RemoteToolIdentity{}) {
 		s.recordRemoteCleanup(cleanup)
 	}
-	settled := s.settleTool(balance, req, result, toolStatus(result), true, scanned, true, raw, evidence)
+	settled := r.settleTool(s, balance, req, result, toolStatus(result), true, scanned, true, raw, evidence)
 	if settled && key.Remote != (contract.RemoteToolIdentity{}) && result.State != contract.ToolExecutionNotExecuted {
 		return result, r.ensureRemoteWorkspace(s, a, key.Tool, key.Remote)
 	}

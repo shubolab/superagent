@@ -80,6 +80,14 @@ func (l *Local) Call(ctx context.Context, req MeshRequest) (MeshReply, error) {
 	case Wait:
 		result, err := runner.Wait(ctx, subject, req.RunID)
 		return MeshReply{Result: result}, err
+	case Steer:
+		endpoint, ok := runner.(interface {
+			Steer(context.Context, contract.SubjectID, contract.RunID, string) error
+		})
+		if !ok {
+			return MeshReply{}, contract.ErrInvalidRequest
+		}
+		return MeshReply{}, endpoint.Steer(ctx, subject, req.RunID, req.Steering)
 	case Cancel:
 		return MeshReply{}, runner.Cancel(ctx, subject, req.RunID)
 	case ReadArtifact:

@@ -1,6 +1,6 @@
 # Run 生命周期观测
 
-在宿主的 `RunnerConfig.RunHook` 中接收元数据。默认 `nil`，不开启观测；与单次 `Observe` 订阅独立。
+在宿主的 `RunnerConfig.RunHook` 中接收元数据。默认 `nil`，不开启观测。各条 `Observe` 订阅独立于此回调。
 
 ```mermaid
 flowchart LR

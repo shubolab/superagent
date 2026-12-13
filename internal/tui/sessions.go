@@ -42,11 +42,16 @@ func (a *app) newSession() {
 		v := a.views[a.selected]
 		if v.ready && v.session == nil && strings.TrimSpace(v.draft.text()) == "" {
 			v.draft = composer{}
+			v.permission = a.initialPermission()
+			v.allowedCommands = nil
 			return
 		}
 	}
 	a.selected = len(a.views)
-	a.views = append(a.views, &view{id: sdk.SessionID("chat-" + strings.ToLower(rand.Text())), ready: true, updated: time.Now()})
+	a.views = append(a.views, &view{
+		id: sdk.SessionID("chat-" + strings.ToLower(rand.Text())), ready: true,
+		updated: time.Now(), permission: a.initialPermission(),
+	})
 }
 
 func conversationTitle(text string) string {
@@ -124,6 +129,8 @@ func (a *app) sessionChoices() []sessionChoice {
 		choice, saved := choices[v.id]
 		if v.title != "" {
 			choice.title = v.title
+		} else if v.sendOnLoad != "" {
+			choice.title = conversationTitle(v.sendOnLoad)
 		} else if !saved && strings.TrimSpace(v.draft.text()) != "" {
 			choice.title = "草稿 · " + conversationTitle(v.draft.text())
 		}
@@ -158,6 +165,9 @@ func (a *app) selectSession(choice sessionChoice) {
 		return
 	}
 	a.selected = len(a.views)
-	a.views = append(a.views, &view{id: choice.id, title: choice.title, updated: choice.updated, status: "读取中"})
+	a.views = append(a.views, &view{
+		id: choice.id, title: choice.title, updated: choice.updated,
+		status: "读取中", permission: a.initialPermission(),
+	})
 	go a.loadSession(a.selected, choice.id)
 }

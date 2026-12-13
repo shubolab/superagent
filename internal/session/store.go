@@ -61,6 +61,7 @@ type Turn struct {
 	Scope         Scope
 	RequestDigest string
 	Outcome       contract.RunOutcome
+	Stop          *contract.StopDetail `json:",omitempty"`
 	Messages      []contract.Message
 }
 
@@ -283,15 +284,11 @@ func (s *Store) readSealedTurn(id contract.RunID) (Turn, error) {
 }
 
 func (s *Store) verifyTurn(id contract.RunID, turn Turn) (Turn, error) {
-	digest, err := resultDigest(turn.Outcome, turn.Messages)
-	if err != nil || turn.Scope != s.scope || turn.RunID != id || turn.Digest != digest || !validDigest(turn.RequestDigest) {
+	digest, err := api.ResultDigest(turn.Outcome, turn.Messages, turn.Stop)
+	if err != nil || turn.Scope != s.scope || turn.RunID != id || turn.Digest != digest || !validDigest(turn.RequestDigest) || !ValidStop(turn.Outcome, turn.Stop) {
 		return Turn{}, ErrStorage
 	}
 	return turn, nil
-}
-
-func resultDigest(outcome contract.RunOutcome, messages []contract.Message) (string, error) {
-	return api.ResultDigest(outcome, messages)
 }
 
 func validDigest(value string) bool {

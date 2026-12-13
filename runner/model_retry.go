@@ -50,26 +50,15 @@ func modelAttemptBudget(balance limits, input uint64) error {
 // openModel owns every external generation attempt, including summaries.
 // Keep the durable in-flight marker throughout backoff: a new process must stop
 // at that marker, even if the live process had received a safe rejection.
-func (r *Runner) openModel(s *state, subject contract.SubjectID, req contract.ModelRequest, input uint64, balance *limits) (contract.ModelStream, error) {
+func (r *Runner) openModel(s *state, subject contract.SubjectID, req contract.ModelRequest, input uint64, balance *limits, summary bool) (contract.ModelStream, error) {
 	attempts := max(r.modelRetry.MaxAttempts, 1)
 	delay := r.modelRetry.InitialBackoff
 	for attempt := uint32(1); ; attempt++ {
 		if err := s.ctx.Err(); err != nil {
 			return nil, err
 		}
-		s.mu.Lock()
-		running := s.runningLocked()
-		s.mu.Unlock()
-		if !running {
-			return nil, errModelOpenStopped
-		}
-		if err := modelAttemptBudget(*balance, input); err != nil {
+		if err := s.recordModelIntent(req.Step, input, balance, summary); err != nil {
 			return nil, err
-		}
-		balance.ModelRequests--
-		balance.ModelInput -= input
-		if !s.recordModelIntent(req.Step, *balance) {
-			return nil, errModelOpenStopped
 		}
 		if err := s.ctx.Err(); err != nil {
 			return nil, err

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -91,6 +92,10 @@ func TestStageCSessionChild(t *testing.T) {
 	}
 	ctx := sessionTestContext(t)
 	action := os.Getenv("SUPERAGENT_SESSION_TEST_ACTION")
+	if point, ok := strings.CutPrefix(action, "compact-"); ok {
+		runCompactionTurns(t, ctx, root, point)
+		t.Fatal("missed compaction crash barrier")
+	}
 	if action == "schedule-source" {
 		runScheduleSource(t, ctx, root)
 		return

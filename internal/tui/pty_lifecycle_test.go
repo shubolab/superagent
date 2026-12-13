@@ -27,20 +27,20 @@ func TestPTYTwoStreamsAndCancelTarget(t *testing.T) {
 	r.send("stream-a\r")
 	a := r.called("stream-a", 1)
 	a.text("alpha")
-	r.expect("[甲 · 运行中]", "助手 · alpha")
-	r.send("\tstream-b\r")
+	r.expect("[甲 · 运行中]", "⏺ alpha")
+	r.send("\x1b\tstream-b\r")
 	b := r.called("stream-b", 1)
 	b.text("beta")
-	r.expect("[乙 · 运行中]", "助手 · beta")
+	r.expect("[乙 · 运行中]", "⏺ beta")
 	a.text("-background")
-	r.send("\x1b[A\t")
-	frame := r.expect("[甲 · 运行中]", "助手 · alpha-background", "乙 · 运行中")
+	r.send("\x1b[A\x1b\t")
+	frame := r.expect("[甲 · 运行中]", "⏺ alpha-background", "乙 · 运行中")
 	if strings.Contains(frame, "beta") {
 		t.Fatalf("B output leaked into A: %q", frame)
 	}
-	r.send("\t")
-	r.expect("[乙 · 运行中]", "助手 · beta")
 	r.send("\x1b\t")
+	r.expect("[乙 · 运行中]", "⏺ beta")
+	r.send("\x1b\x1b\t")
 	r.expect("[甲 · 运行中]", "乙 · 取消中")
 	if got := recv(t, r.ctx, cancelTarget); got != b.request.RunID {
 		t.Fatalf("cancel targeted %q, want B %q", got, b.request.RunID)
@@ -48,12 +48,12 @@ func TestPTYTwoStreamsAndCancelTarget(t *testing.T) {
 	close(cancelGate)
 	r.expect("[甲 · 运行中]", "乙 · 已取消")
 	a.text("-still-running")
-	r.expect("[甲 · 运行中]", "助手 · alpha-background-still-running")
+	r.expect("[甲 · 运行中]", "⏺ alpha-background-still-running")
 	a.complete("alpha-background-still-running")
 	r.expect("[甲 · 已完成]", "乙 · 已取消")
-	r.send("\x1b\t")
-	afterB := r.expect("[乙 · 已取消]", "你 · stream-b")
-	if strings.Contains(afterB, "助手 · beta") {
+	r.send("\x1b\x1b\t")
+	afterB := r.expect("[乙 · 已取消]", "❯ stream-b")
+	if strings.Contains(afterB, "⏺ beta") {
 		t.Fatalf("unconfirmed cancelled preview entered history: %q", afterB)
 	}
 	for _, call := range []modelCall{a, b} {
@@ -105,7 +105,7 @@ func TestPTYCancelAdmissionRace(t *testing.T) {
 			})
 			r.launch()
 			a := r.holdA()
-			r.send("\trace-b\r")
+			r.send("\x1b\trace-b\r")
 			r.expect("[乙 · 排队中]")
 			r.finishA()
 			b := r.called("race-b", 1)
@@ -121,7 +121,7 @@ func TestPTYCancelAdmissionRace(t *testing.T) {
 			if got := recv(t, r.ctx, cancelTarget); got != b.request.RunID {
 				t.Fatalf("late admission cancelled %q, want %q", got, b.request.RunID)
 			}
-			r.send("\t")
+			r.send("\x1b\t")
 			r.expect("[甲 · 已完成]")
 			close(cancelGate)
 			r.expect("[甲 · 已完成]", "乙 · 已取消")
@@ -159,7 +159,7 @@ func TestPTYCancelAdmissionRace(t *testing.T) {
 			return err
 		}
 		r.launch()
-		r.send("\tfinish-first\r")
+		r.send("\x1b\tfinish-first\r")
 		b := r.called("finish-first", 1)
 		r.expect("[乙 · 运行中]")
 		b.complete("already-finished")
@@ -170,7 +170,7 @@ func TestPTYCancelAdmissionRace(t *testing.T) {
 			t.Fatal(got)
 		}
 		close(receiptGate)
-		r.expect("[乙 · 已完成]", "助手 · already-finished")
+		r.expect("[乙 · 已完成]", "⏺ already-finished")
 		r.saved(1, 1)
 	})
 }
@@ -213,28 +213,28 @@ func TestPTYObservationAndCommit(t *testing.T) {
 	r.send("observe-a\r")
 	a := r.called("observe-a", 1)
 	a.text("a-preview")
-	r.expect("[甲 · 运行中]", "助手 · a-preview", "观察中断，等待结果")
-	r.send("\tobserve-b\r")
+	r.expect("[甲 · 运行中]", "⏺ a-preview", "观察中断，等待结果")
+	r.send("\x1b\tobserve-b\r")
 	b := r.called("observe-b", 1)
 	b.text("b-before")
-	r.expect("[乙 · 运行中]", "助手 · b-before")
+	r.expect("[乙 · 运行中]", "⏺ b-before")
 	a.complete("a-confirmed")
-	r.expect("甲 · 待保存", "助手 · b-before")
+	r.expect("甲 · 待保存", "⏺ b-before")
 	r.saved(0, 0)
-	r.send("\t")
-	waiting := r.expect("[甲 · 待保存]", "助手 · a-confirmed", "Enter 重试保存")
+	r.send("\x1b\t")
+	waiting := r.expect("[甲 · 待保存]", "⏺ a-confirmed", "Enter 重试保存")
 	if strings.Contains(waiting, "a-preview") || strings.Contains(waiting, "观察中断") {
 		t.Fatalf("old preview remained after final result: %q", waiting)
 	}
 	r.send("\r\r")
-	confirmed := r.expect("[甲 · 已完成]", "助手 · a-confirmed")
+	confirmed := r.expect("[甲 · 已完成]", "⏺ a-confirmed")
 	if strings.Count(confirmed, "a-confirmed") != 1 {
 		t.Fatalf("duplicate final answer: %q", confirmed)
 	}
 	r.saved(0, 1)
-	r.send("\t")
+	r.send("\x1b\t")
 	b.text("-after")
-	r.expect("[乙 · 运行中]", "助手 · b-before-after")
+	r.expect("[乙 · 运行中]", "⏺ b-before-after")
 	b.complete("b-before-after")
 	r.expect("[乙 · 已完成]")
 	r.saved(1, 1)
@@ -257,11 +257,11 @@ func TestPTYToolObservationInterrupt(t *testing.T) {
 	}
 	r.launch()
 	r.holdA()
-	r.expect("工具 · slow [c1] · 执行中", "观察中断，等待结果")
+	r.expect("slow()", "执行中", "观察中断，等待结果")
 	r.saved(0, 0)
 	r.finishA()
-	final := r.expect("[甲 · 已完成]", "工具 · slow [c1] · 已完成", "a-done")
-	if strings.Count(final, "工具 · slow") != 1 || strings.Contains(final, "观察中断") || strings.Contains(final, "执行中") {
+	final := r.expect("[甲 · 已完成]", "slow()", "已完成", "a-done")
+	if strings.Count(final, "slow()") != 1 || strings.Contains(final, "观察中断") || strings.Contains(final, "执行中") {
 		t.Fatalf("confirmed tool result did not replace the preview: %s", final)
 	}
 	r.saved(0, 1)

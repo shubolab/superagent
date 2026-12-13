@@ -1,5 +1,19 @@
 # 终端验收稳定性
 
+## 当前交互复验
+
+- 输入补全和历史搜索只回填草稿。`Ctrl+R` 面板内按 `Ctrl+S` 切换搜索范围。
+  `@` 查询返回时须核对原会话和当前输入，不应用迟到的候选。
+- `Shift+Tab` 切换当前会话的权限。审批初始选中首项“是”，按 `Enter` 允许，按 `Esc` 拒绝。
+  批量审批只执行勾选项。缩小窗口或改变折行后，未显示完整的请求不能获准。
+- 普通权限循环不能进入 Bypass。`/bypass` 或当前会话审批框内的 `Shift+Tab` 需显示完整警告并按 `Y` 确认。
+  `--dangerously-skip-permissions` 仅作用于启动选中的编程会话。退出后恢复手动审批，新会话和正常重启不继承授权。
+- 编程模式下的 `!` 命令走原工具审批与回执流程。本轮远程模型请求为零，命令和结果进入会话历史，后续模型请求可能携带这些内容。
+
+```sh
+go test -count=1 -run '^(TestInput|TestMention|TestApproval|TestBypass|TestTranscript|TestToolBatch|TestOutputReader|TestShell|TestCodingCommandBatchApproval)' ./internal/tui ./cmd/superagent
+```
+
 ## 定位（2026-12-02）
 
 环境：darwin/amd64，Go 1.27.4，真实供应商开关均为 `0`。

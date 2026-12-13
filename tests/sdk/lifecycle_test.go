@@ -98,6 +98,7 @@ func TestObserveCloseAndContextOnlyAffectObservation(t *testing.T) {
 			obsCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			stream := observe(t, obsCtx, r)
+			other := observe(t, ctx, r)
 			if event := nextEvent(t, stream); event.Kind != superagent.EventRunStarted {
 				t.Fatalf("first event = %+v", event)
 			}
@@ -124,35 +125,105 @@ func TestObserveCloseAndContextOnlyAffectObservation(t *testing.T) {
 			if err := call.ctx.Err(); err != nil {
 				t.Fatalf("observation stopped model: %v", err)
 			}
-			if _, err := r.Observe(ctx); !errors.Is(err, superagent.ErrObservationAlreadyUsed) {
-				t.Fatalf("second observation error = %v", err)
-			}
+			reopened := observe(t, ctx, r)
 			modelStream.events <- completed("still running")
 			wait(t, ctx, r, superagent.Succeeded)
+			left := readToEOF(t, other)
+			right := readToEOF(t, reopened)
+			if len(left) != 3 || left[0].Seq != 1 || left[2].Kind != superagent.EventRunFinished || !reflect.DeepEqual(left, right) {
+				t.Fatalf("independent observations = %+v, %+v", left, right)
+			}
 		})
 	}
 }
 
-func TestObserveOverflowDrainsPrefixAndDoesNotBlockRun(t *testing.T) {
+func TestObserveOverflowOnlyDisconnectsSlowReader(t *testing.T) {
 	ctx := hostContext(t, "alice")
-	modelStream := scripted(delta("你"), delta("好"), completed("你好"))
+	modelStream := scripted()
 	cfg := hostConfig(newProbe(map[superagent.RunID]*controlledStream{"id": modelStream}))
-	first, err := json.Marshal(superagent.Event{RunID: "id", Seq: 1, Kind: superagent.EventRunStarted})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Fit exactly the final two events. A live reader can keep up while a
+	// paused reader loses its cursor and a later reader can replay the tail.
 	runner := cfg.LocalRunners["main"]
-	runner.ObserveBufferBytes = uint64(len(first))
+	runner.ObserveBufferBytes = 0
+	for _, event := range []superagent.Event{
+		{RunID: "id", Seq: 7, Step: 1, Kind: superagent.EventMessageCompleted, Message: &superagent.AssistantPreview{Text: "hello"}},
+		{RunID: "id", Seq: 8, Kind: superagent.EventRunFinished, Outcome: superagent.Succeeded},
+	} {
+		encoded, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner.ObserveBufferBytes += uint64(len(encoded))
+	}
+	cfg.LocalRunners["main"] = runner
+	client := newClient(t, cfg)
+	r := start(t, ctx, client, request("id"))
+	fast := observe(t, ctx, r)
+	slow := observe(t, ctx, client.Run(r.ID()))
+	for _, stream := range []superagent.EventStream{fast, slow} {
+		if event := nextEvent(t, stream); event.Seq != 1 || event.Kind != superagent.EventRunStarted {
+			t.Fatalf("first event = %+v", event)
+		}
+	}
+	for i, c := range "hello" {
+		modelStream.events <- delta(string(c))
+		if event := nextEvent(t, fast); event.Seq != uint64(i+2) || event.TextDelta != string(c) {
+			t.Fatalf("fast reader missed live delta %d: %+v", i, event)
+		}
+	}
+	if _, err := slow.Recv(); !errors.Is(err, superagent.ErrObserveOverflow) {
+		t.Fatalf("slow observation error = %v", err)
+	}
+	reconnected := observe(t, ctx, r)
+	first := nextEvent(t, reconnected)
+	if first.Seq <= 2 || first.Seq > 6 || first.Kind != superagent.EventTextDelta {
+		t.Fatalf("reconnected outside retained tail: %+v", first)
+	}
+	for seq := first.Seq + 1; seq <= 6; seq++ {
+		if event := nextEvent(t, reconnected); event.Seq != seq {
+			t.Fatalf("gap after reconnect: got %+v, want seq %d", event, seq)
+		}
+	}
+	modelStream.events <- completed("hello")
+	wait(t, ctx, r, superagent.Succeeded)
+	tail := readToEOF(t, fast)
+	if len(tail) != 2 || tail[0].Seq != 7 || tail[0].Message == nil || tail[1].Seq != 8 || tail[1].Kind != superagent.EventRunFinished {
+		t.Fatalf("terminal tail = %+v", tail)
+	}
+	tail[0].Message.Text = "changed"
+	for _, stream := range []superagent.EventStream{reconnected, observe(t, ctx, r)} {
+		got := readToEOF(t, stream)
+		if len(got) != 2 || got[0].Seq != 7 || got[0].Message == nil || got[0].Message.Text != "hello" || got[1].Seq != 8 {
+			t.Fatalf("changed or missing replayed tail = %+v", got)
+		}
+	}
+	if _, err := slow.Recv(); !errors.Is(err, superagent.ErrObserveOverflow) {
+		t.Fatalf("overflowed reader silently resumed: %v", err)
+	}
+}
+
+func TestObserveReconnectAfterOversizedDelta(t *testing.T) {
+	ctx := hostContext(t, "alice")
+	modelStream := scripted()
+	cfg := hostConfig(newProbe(map[superagent.RunID]*controlledStream{"id": modelStream}))
+	runner := cfg.LocalRunners["main"]
+	runner.ObserveBufferBytes = 512
 	cfg.LocalRunners["main"] = runner
 	r := start(t, ctx, newClient(t, cfg), request("id"))
-	stream := observe(t, ctx, r)
+	first := observe(t, ctx, r)
+	nextEvent(t, first)
+	modelStream.events <- delta(strings.Repeat("x", 600))
+	if _, err := first.Recv(); !errors.Is(err, superagent.ErrObserveOverflow) {
+		t.Fatalf("oversized event: %v", err)
+	}
+	second := observe(t, ctx, r)
+	modelStream.events <- completed("done")
+	events := readToEOF(t, second)
+	if len(events) != 2 || events[0].Seq != 3 || events[0].Message == nil || events[0].Message.Text != "done" ||
+		events[1].Seq != 4 || events[1].Kind != superagent.EventRunFinished {
+		t.Fatalf("events after oversize: %+v", events)
+	}
 	wait(t, ctx, r, superagent.Succeeded)
-	if event := nextEvent(t, stream); event.Kind != superagent.EventRunStarted || event.Seq != 1 {
-		t.Fatalf("overflow prefix = %+v", event)
-	}
-	if _, err := stream.Recv(); !errors.Is(err, superagent.ErrObserveOverflow) {
-		t.Fatalf("result after overflow prefix = %v", err)
-	}
 }
 
 func TestWaitDeadlineAndIndependentSnapshots(t *testing.T) {

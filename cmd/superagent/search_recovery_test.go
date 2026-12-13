@@ -19,10 +19,10 @@ func searchRecoverReceipt(t *testing.T, binary string) {
 		t.Run(mode, func(t *testing.T) {
 			s := newSearchCase(t, binary)
 			old, id, receiptPath, entry := s.holdOriginal("recover-a")
-			old.expect("[甲 · 运行中]", "工具 · search", "搜索中")
-			old.send("\t")
-			rejectFrame(t, old.expect("[乙]"), "工具 · search")
-			old.send("\t")
+			old.expect("[甲 · 运行中]", "Search(", "搜索中")
+			old.send("\x1b\t")
+			rejectFrame(t, old.expect("[乙]"), "Search(")
+			old.send("\x1b\t")
 			old.expect("[甲 · 运行中]", "搜索中")
 			before := s.checkpoint(id)
 			old.stop(true)
@@ -55,12 +55,12 @@ func searchRecoverReceipt(t *testing.T, binary string) {
 			s.wire.count("recover-a", 1)
 			s.probeCount("query", id, 0)
 			s.index("甲", 0, id)
-			newApp.send("\tcontinue-b\r")
+			newApp.send("\x1b\tcontinue-b\r")
 			s.wire.next("continue-b").answer("only-b")
 			newApp.expect("[乙 · 已完成]", "only-b")
 			s.index("乙", 1, "")
 			s.wire.count("recover-a", 1)
-			newApp.send("\t\r\r")
+			newApp.send("\x1b\t\r\r")
 			next := s.wire.next("recover-a")
 			report := next.report(t, "original")
 			if len(report.Matches) != 1 || report.Matches[0].Preview != "status=ready" || report.ScannedBytes != 13 {
@@ -70,7 +70,7 @@ func searchRecoverReceipt(t *testing.T, binary string) {
 			frame = newApp.expect("[甲 · 已完成]", "continued-a", "status=ready")
 			rejectFrame(t, frame, "status=changed")
 			rejectFrame(t, frame, "搜索中")
-			if strings.Count(frame, "工具 · search") != 1 {
+			if strings.Count(frame, "Search(") != 1 {
 				t.Fatalf("original result repeated: %s", frame)
 			}
 			newApp.stop(false)
@@ -209,7 +209,7 @@ func checkStableSearchHistory(s *searchCase, id sdk.RunID, answer string, wireCo
 	}
 	app := s.start(s.workspace, "")
 	frame := app.expect("[甲]", answer, "第 1 行 · status=ready")
-	if strings.Count(frame, "工具 · search") != 1 || s.index("甲", 1, "").Receipts[0] != original {
+	if strings.Count(frame, "Search(") != 1 || s.index("甲", 1, "").Receipts[0] != original {
 		s.t.Fatalf("reopening changed already saved result: %s", frame)
 	}
 	app.stop(false)
@@ -242,13 +242,13 @@ func searchUntrustedReceipt(t *testing.T, binary string) {
 			s.probeCount("query", id, 0)
 			app.send("\r")
 			app.expect("[甲 · 恢复中]")
-			app.send("\tindependent-b\r")
+			app.send("\x1b\tindependent-b\r")
 			s.wire.next("independent-b").answer("b-while-reconciling")
 			app.expect("[乙 · 已完成]", "b-while-reconciling")
-			app.send("\t")
+			app.send("\x1b\t")
 			callID := before.Intent.Key.CallID
 			frame := app.expect("[甲 · 工具结果待核对]", "Run · 工具结果待核对 ["+string(callID)+"]")
-			rejectFrame(t, frame, "工具 · search")
+			rejectFrame(t, frame, "Search(")
 			rejectFrame(t, frame, "status=ready")
 			after := s.checkpoint(id)
 			verifyRun(t, after, id, sdk.ToolOutcomeUnknown, 1)
@@ -301,7 +301,7 @@ func searchUntrustedReceipt(t *testing.T, binary string) {
 		changed.expect("[甲 · 可继续]", "RunID "+string(id))
 		changed.send("\r")
 		changed.expect("[甲 · 待核对]", "RunID "+string(id))
-		changed.send("\t")
+		changed.send("\x1b\t")
 		changed.expect("[乙]")
 		changed.send("changed-b\r")
 		s.wire.next("changed-b").answer("b-still-independent")

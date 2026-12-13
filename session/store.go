@@ -55,6 +55,7 @@ type Turn struct {
 	Receipt
 	RequestDigest string
 	Outcome       contract.RunOutcome
+	Stop          *contract.StopDetail `json:",omitempty"`
 	Messages      []contract.Message
 }
 
@@ -106,9 +107,10 @@ type Storage interface {
 }
 
 // ResultDigest identifies the terminal delta stored by Seal and Publish.
-func ResultDigest(outcome contract.RunOutcome, messages []contract.Message) (string, error) {
+func ResultDigest(outcome contract.RunOutcome, messages []contract.Message, stop *contract.StopDetail) (string, error) {
 	return durable.Digest(struct {
 		Outcome  contract.RunOutcome
 		Messages []contract.Message
-	}{outcome, messages})
+		Stop     *contract.StopDetail `json:",omitempty"`
+	}{outcome, messages, stop})
 }

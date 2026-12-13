@@ -94,6 +94,14 @@ func (r *Run) Wait(ctx context.Context) (contract.Result, error) {
 	return reply.Result, err
 }
 
+// Steer 在本轮下一个模型请求前补充用户要求。已派发的工具继续执行。
+func (r *Run) Steer(ctx context.Context, text string) error {
+	req := r.request(mesh.Steer)
+	req.Steering = text
+	_, err := r.client.transport.Call(ctx, req)
+	return err
+}
+
 func (r *Run) Cancel(ctx context.Context) error {
 	_, err := r.client.transport.Call(ctx, r.request(mesh.Cancel))
 	return err

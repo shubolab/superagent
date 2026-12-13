@@ -1,5 +1,9 @@
 # TUI · 本地有界搜索验收
 
+下列场景只传 `-workspace`，只授权 `search`。
+编程模式下的 [`@` 补全](../../internal/environment/mention.go)只查询单层目录，最多检查 512 个名称、返回 5 项，不打开文件正文。
+补全不派发模型或工具请求。终端的 `Ctrl+R` 只查已载入的输入记录，不搜索工作区。
+
 2026-11-28，macOS arm64，Go 1.24.3。用 `go build -o <临时目录>/superagent ./cmd/superagent` 构建实际命令。PTY 驱动独立进程，模型经回环 Anthropic Messages SSE 夹具返回受控回复。使用真实文件、只读授权、回执日志、Run 检查点和会话索引。
 
 ```sh

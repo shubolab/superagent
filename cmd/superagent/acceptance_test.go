@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -138,7 +139,7 @@ func (p *cliProcess) stop(force bool) {
 			p.t.Fatal(err)
 		}
 	} else {
-		p.send("\x04")
+		p.send("\x04\x04")
 	}
 	err := p.exited()
 	if (err != nil) != force {
@@ -220,9 +221,14 @@ func (s *searchCase) startPair(fault string, args []string) *cliProcess {
 
 func (s *searchCase) startArgs(fault string, args []string) *cliProcess {
 	s.t.Helper()
-	ctx, cancel := context.WithTimeout(s.t.Context(), 25*time.Second)
+	timeout := 25 * time.Second
+	if slices.Contains(args, "-coding") {
+		timeout = 2 * time.Minute
+	} // 首次编译工作区测试可能需要建立 Go 缓存。
+	ctx, cancel := context.WithTimeout(s.t.Context(), timeout)
 	s.t.Cleanup(cancel)
-	env := append(os.Environ(), "ANTHROPIC_AUTH_TOKEN=", "ANTHROPIC_API_KEY=loopback-only", "ANTHROPIC_BASE_URL="+s.wire.server.URL)
+	env := append(os.Environ(), "HOME="+s.root, "XDG_CONFIG_HOME="+filepath.Join(s.root, ".config"),
+		"ANTHROPIC_AUTH_TOKEN=", "ANTHROPIC_API_KEY=loopback-only", "ANTHROPIC_BASE_URL="+s.wire.server.URL)
 	if fault == "" {
 		fault = "command"
 	}

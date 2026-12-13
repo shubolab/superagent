@@ -29,6 +29,7 @@ func (c *Client) Start(ctx context.Context, req StartRequest) (*Run, error)
 func (c *Client) Run(id RunID) *Run
 
 func (r *Run) ID() RunID
+func (r *Run) Steer(ctx context.Context, text string) error
 func (r *Run) Observe(ctx context.Context) (EventStream, error)
 func (r *Run) Wait(ctx context.Context) (Result, error)
 func (r *Run) Cancel(ctx context.Context) error
@@ -51,6 +52,7 @@ type EventStream interface {
 | 启动明确被拒绝 | 参数、预算、授权或所需绑定不合法时，返回明确的调用错误。该请求未创建 Run，也未调用模型或工具 |
 | 启动回执丢失 | 返回可识别的「受理结果不明」。宿主保留原 `RunID`，可用 `Client.Run(id)` 向同一运行器等待结果或申请取消。此时查不到记录可能是受理尚未完成或记录已经丢失 |
 | 重送相同启动请求 | 建议由调用方为每次逻辑启动生成一个非空 `RunID`。在同一调用方、同一运行器实例及记录保留期内，原 ID 和原请求返回同一 Run，沿用首次受理的绑定。并发重送也只受理一次。原 ID 配不同请求返回冲突 |
+| `Steer` | 在同一 Run 接收新的用户要求。已派发调用正常结算，未派发的旧调用随工具批次返回 `user_requirements_changed`。补充在下次主请求前按接收顺序加入消息。模型已有最终回复时保留该回复并继续请求，仍受原预算约束。可恢复 Run 在返回成功前保存补充。未确认回执不可自动重发 |
 | `Wait` | 阻塞到终态可取，也可以提前超时。允许多个等待者，重复读取在结果保留期内得到相同快照 |
 | `Cancel` | 确认运行器已记录取消意图，或 Run 已经结束。可重复调用。已接受的取消阻止新步骤，已派发的工作按依赖的能力停止。取消回执丢失时可对原 Run 重送。最终结果由 `Wait` 取得 |
 
@@ -115,6 +117,7 @@ type Result struct {
 
 - 所有事件带 `RunID` 和 `Seq`。序号由拥有 Run 的运行器从 1 连续分配。只在同一 Run 内排序。允许在分配序号前合并相邻文本增量，收到的完整前缀连续。
 - `Step` 从 1 开始，每次模型请求递增，同一轮产生的工具事件沿用该值。运行级事件的 `Step` 为 0。工具调用用 Run 内唯一的 `CallID` 关联，供应商的调用标识由适配器映射。
+- 内置编程工具显式设置 `CodingConfig.Preview` 时，`ToolEvent.Target` 可包含简短的命令或路径，`Preview` 可包含简短的结果或错误。该预览仅用于有权查看工具内容的本地观察者，不能据此执行或审批命令。
 - 完整模型回复中的工具仅为拟调用。模型端中途断流或参数尚未完整时，已有文本可以作为草稿显示，运行器在完整回复通过验证后才开始派发。公共事件使用上表的标准化投影。后续模型所需的标准工具调用与结果由 `Result.Messages` 提供。
 - 阶段 A 同一 Run 内按声明顺序派发工具，两个 Run 可以并行。每个已派发调用至多发出一个 `tool.completed`。前置校验失败可直接发出 `tool.completed(rejected)`；预算耗尽或取消后尚未处理的拟调用由界面随 `run.finished` 收束为未执行。
 
@@ -136,9 +139,10 @@ run.finished(Succeeded)
 
 ### 订阅与终态
 
-- `Observe` 建议每个 Run 只成功建立一次订阅。运行器从受理开始保留有界缓冲，快速完成的 Run 也可在缓冲和保留期内首次观察。一次订阅由一个读取者调用 `Recv`。
-- `Recv` 交付 `run.finished` 后返回 `io.EOF`。缓冲溢出先交付已缓冲前缀，再返回可区分的溢出错误。收到终态之前传输中断返回流错误。`Close` 可重复调用，关闭订阅或取消其上下文会解除阻塞中的 `Recv`。`Close` 后返回流已关闭错误，上下文停止则返回上下文错误。
-- 关闭、溢出和传输中断只结束这条观察流，宿主仍可用 `Wait` 读取结果。阶段 A 的观察流用完即止，重放及断线续订随持久化评审。流错误通过 `Recv` 返回。
+- 同一 Run 可同时建立多个 `Observe` 订阅，每条流由一个读取者调用 `Recv`。本地运行器按 `ObserveBufferBytes` 共享保留一段连续事件，每条流从当前最早保留的序号开始读取。重连时用 `Seq` 识别重复或缺失的事件。
+- 尚未读取的事件被淘汰或单条事件超过容量时，受影响的流返回 `ErrObserveOverflow`。可重新调用 `Observe` 读取后续保留的事件。流式事件不持久化，恢复进程中的 Run 仍返回 `ErrRecoveryObservation`。
+- `Recv` 交付 `run.finished` 后返回 `io.EOF`。收到终态之前传输中断返回流错误。`Close` 可重复调用。关闭订阅或取消其上下文只解除本流阻塞中的 `Recv`，分别返回流已关闭错误或上下文错误。
+- `Session.Version` 只读取已提交版本，不加载模型历史窗口。`ReadTurn` 按版本返回本轮消息、结局和可选的 `Stop`，摘要包括停止原因、调用标识及限制值。
 - `Result.Messages` 是相对 `StartRequest.History` 的追加增量，包含本次 `Input` 一次和已提交的完整轮次。宿主按终态决定是否追加历史。`Answer` 是成功时最终助手消息的便捷视图，`Usage` 汇总能确认的用量，缺失表示不可用。 [返回的消息增量](message-assembly.md#run-结束后交回宿主)
 - `run.finished` 和 `Wait` 来自同一终态。缓冲溢出或断连时观察者可能收不到终态事件，`Wait` 的结果仍以运行器保存的终态为准。调用方不得把文本结束或流关闭用作成功依据。
 
@@ -168,7 +172,7 @@ run.finished(Succeeded)
 | 流式输出与完整内容 | 开启部分消息后，CLI 和 Agent SDK 给出流式增量。Agent SDK 在内容块完成时也给出完整内容 | `text.delta` 加按模型轮次发布的 `message.completed`。TUI 用完整内容收束草稿。 [Agent SDK 流式文档](https://code.claude.com/docs/en/agent-sdk/streaming-output#message-flow) |
 | 工具过程 | 工具参数块可流式生成。执行中的 `tool_progress` 带调用标识和已等待时间 | 区分拟调用、派发、等待和结果。`CallID` 贯穿工具事件，阶段 A 仅报告标准化的工具进度。 [工具流](https://code.claude.com/docs/en/agent-sdk/streaming-output#stream-tool-calls) · [工具进度](https://code.claude.com/docs/en/agent-sdk/typescript#sdktoolprogressmessage) |
 | 运行结果 | `result` 报告运行结局、用量和可用答复。同一 CLI 会话流中后续仍可能有任务通知 | SuperAgent 按 Run 单独开流，`run.finished` 封闭本 Run。`Wait` 支持独立读取和重复读取终态。 [CLI 流式输出](https://code.claude.com/docs/en/headless#stream-responses) · [Agent SDK 结果定义](https://code.claude.com/docs/en/agent-sdk/typescript#sdkresultmessage) |
-| 中断与后续输入 | Agent SDK 流式输入模式有 `interrupt()`，回执可以告知当时仍在队列中的消息 | 首版 `Cancel` 只作用于指定 Run。运行中插话、排队和接管在后续会话设计评审。 [中断回执](https://code.claude.com/docs/en/agent-sdk/typescript#sdkcontrolinterruptresponse) |
+| 中断与后续输入 | Agent SDK 流式输入模式有 `interrupt()`，回执可以告知当时仍在队列中的消息 | `Cancel` 与 `Steer` 只作用于指定 Run。[终端](../humanized/tui.md#对话与历史)将后续轮次的输入保留在对应会话的本地队列中。 [中断回执](https://code.claude.com/docs/en/agent-sdk/typescript#sdkcontrolinterruptresponse) |
 
 ## 宿主扩展接口
 
@@ -185,7 +189,7 @@ Go SDK 可本地注册模型和工具实现，远程服务经 Mesh 发布同一�
 
 1. **运行是否独立于启动连接。** 建议受理后的 Run 独立运行，由预算和显式取消控制。这适用于切换 TUI 会话和 SDK 远程调用。宿主按需使用 `Cancel`，例如退出前取消其拥有的运行。
 2. **启动回执不明时如何拿回句柄。** 建议 `RunID` 由调用方预先生成。相比由服务端返回 ID，调用方多准备一个字段，但首个响应丢失时仍能定位原请求。
-3. **事件和终态如何消费。** 建议先确认增量和完整消息、工具派发和结果、单 Run 终态三组边界。阶段 A 采用有界实时流和独立 `Wait`，重放及断线续订随后评审。
+3. **事件和终态如何消费。** 建议先确认增量和完整消息、工具派发和结果、单 Run 终态三组边界。重连时按 `Seq` 去重，漏掉的增量由最终 `Wait` 结果替换。
 
 阶段 A 接口验收使用 Go 宿主调用进程内运行器，并通过测试传输替身注入故障。 [Mesh 传输验收](mesh-transport.md#阶段-a-验收)
 

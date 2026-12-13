@@ -40,6 +40,8 @@ type grant struct {
 	root        *os.Root
 	file        string
 	reader      *readHandle
+	scanned     atomic.Uint64
+	publish     func() error
 	releaseSlot func()
 }
 
@@ -129,7 +131,7 @@ func (l *Local) Allocate(ctx context.Context, scope contract.RunScope) (contract
 }
 
 func RelativeFile(prefix, file string) (string, bool) {
-	if file == "." || !fs.ValidPath(file) || strings.Contains(file, "\\") {
+	if !fs.ValidPath(file) || strings.Contains(file, "\\") {
 		return "", false
 	}
 	if prefix == "." {
@@ -279,7 +281,7 @@ func expired(ctx context.Context, scope contract.RunScope) bool {
 
 func (g *grant) close() (uint64, error) {
 	defer g.releaseSlot()
-	var scanned uint64
+	scanned := g.scanned.Load()
 	if g.reader != nil {
 		err := g.reader.Close()
 		g.reader.mu.Lock()

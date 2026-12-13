@@ -10,6 +10,7 @@ import (
 
 	"github.com/shubolab/superagent/internal/contract"
 	"github.com/shubolab/superagent/internal/durable"
+	api "github.com/shubolab/superagent/session"
 )
 
 const readBenchmarkWindow = 4096
@@ -45,7 +46,7 @@ func newReadBenchmarkFixture(tb testing.TB, turns int) readBenchmarkFixture {
 			{User: &contract.UserMessage{Text: fmt.Sprintf("prompt-%04d", version)}},
 			{Assistant: &contract.AssistantMessage{Text: strings.Repeat("x", 512)}},
 		}
-		digest, err := resultDigest(contract.Succeeded, messages)
+		digest, err := api.ResultDigest(contract.Succeeded, messages, nil)
 		if err != nil {
 			tb.Fatal(err)
 		}

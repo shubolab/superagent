@@ -18,11 +18,45 @@ import (
 var errMessageVersionChanged = errors.New("context message version changed")
 
 type compactionState struct {
-	sources            *contextview.Store
-	view               contextview.View
-	attempts           uint64
-	lastAttemptVersion int
-	diagnostics        []contract.ContextCompactionDiagnostic
+	sources     *contextview.Store
+	view        contextview.View
+	attempts    uint64
+	lastVersion int
+	diagnostics []contract.ContextCompactionDiagnostic
+}
+
+func newCompaction(policy *contract.ContextCompactionPolicy) *compactionState {
+	return &compactionState{sources: contextview.NewStore(policy.SourcePageBytes)}
+}
+
+const retainedDiagnostics = 16
+
+type compactionCheckpoint struct {
+	Policy      contract.ModelContextPolicy
+	View        contextview.Snapshot
+	Attempts    uint64
+	Version     int
+	Diagnostics []contract.ContextCompactionDiagnostic
+}
+
+func (saved *compactionCheckpoint) restore(s *state) (*compactionState, error) {
+	p := saved.Policy.Compaction
+	messages := slices.Concat(s.request.History, s.messages)
+	if p == nil || !contextview.ValidPolicy(*p) || saved.Attempts > p.MaxCompactionsPerRun ||
+		saved.Version < 0 || saved.Version > len(messages) || len(saved.Diagnostics) > retainedDiagnostics ||
+		!ValidHistory(s.request.History) || !slices.Contains(s.request.Tools, p.SourceTool) {
+		return nil, contract.ErrRecoveryStorage
+	}
+	if saved.Version != 0 && (saved.Version <= len(s.request.History) || !validHistory(messages[:saved.Version], s.request.ID)) {
+		return nil, contract.ErrRecoveryStorage
+	}
+	blocks := contextview.Blocks(messages[:saved.Version], s.request.PinnedHistory)
+	sources, view, ok := saved.View.Restore(blocks, p.SourcePageBytes)
+	if !ok {
+		return nil, contract.ErrRecoveryStorage
+	}
+	return &compactionState{sources: sources, view: view, attempts: saved.Attempts,
+		lastVersion: saved.Version, diagnostics: saved.Diagnostics}, nil
 }
 
 type invocationSource struct {
@@ -59,7 +93,7 @@ func (r *Runner) checkView(s *state, subject contract.SubjectID, req contract.Mo
 	return checkedView{req: req, input: input, bytes: n, bytesFit: fits, err: err}
 }
 
-func (r *Runner) prepareCompaction(s *state, subject contract.SubjectID, req contract.ModelRequest, p contract.ModelContextPolicy, balance *limits) (chosen checkedView, accepted bool) {
+func (r *Runner) prepareCompaction(s *state, subject contract.SubjectID, req contract.ModelRequest, p contract.ModelContextPolicy, balance *limits) (checkedView, bool) {
 	c := s.compaction
 	policy := *p.Compaction
 	blocks := contextview.Blocks(req.Messages, s.request.PinnedHistory)
@@ -87,7 +121,7 @@ func (r *Runner) prepareCompaction(s *state, subject contract.SubjectID, req con
 		return r.stopForViews(s, current)
 	}
 	trigger, target := contextview.Thresholds(current.input.limit, policy)
-	if current.fits() && current.input.measurement.Tokens < trigger {
+	if current.fits() && (current.input.measurement.Tokens < trigger || c.lastVersion == version) {
 		return current, true
 	}
 
@@ -96,20 +130,24 @@ func (r *Runner) prepareCompaction(s *state, subject contract.SubjectID, req con
 		Step: req.Step, Trigger: traceTrigger(current), Selection: "stopped",
 		BeforeTokens: current.input.measurement.Tokens, BeforeBytes: current.bytes,
 	}
-	defer func() {
-		trace.Elapsed = time.Since(started)
-		if accepted {
-			trace.AfterTokens, trace.AfterBytes = chosen.input.measurement.Tokens, chosen.bytes
-			for index := range chosen.view.Hidden {
-				recordCoverage(&trace, index)
-			}
-			for index := range chosen.view.Shortened {
-				recordCoverage(&trace, index)
-			}
-		} else {
-			trace.Selection = "stopped"
+	accept := func(selection string, chosen checkedView) (checkedView, bool) {
+		trace.Elapsed, trace.Selection = time.Since(started), selection
+		trace.AfterTokens, trace.AfterBytes = chosen.input.measurement.Tokens, chosen.bytes
+		for index := range chosen.view.Hidden {
+			recordCoverage(&trace, index)
 		}
-		c.record(trace)
+		for index := range chosen.view.Shortened {
+			recordCoverage(&trace, index)
+		}
+		return r.acceptView(s, version, chosen, *balance, trace)
+	}
+	defer func() {
+		if trace.Selection == "stopped" {
+			trace.Elapsed = time.Since(started)
+			s.mu.Lock()
+			c.record(trace)
+			s.mu.Unlock()
+		}
 	}()
 
 	// Re-evaluate the selected view after any summary has consumed the Run's input budget.
@@ -142,16 +180,15 @@ func (r *Runner) prepareCompaction(s *state, subject contract.SubjectID, req con
 			if checked.fits() && helps(current, checked, policy.MinSavedTokens) {
 				deterministic, hasDeterministic = best.Copy(), true
 				if checked.input.measurement.Tokens <= target {
-					trace.Selection = "shortened"
-					return r.acceptView(s, version, checked)
+					return accept("shortened", checked)
 				}
 			}
 		}
 
-		if c.attempts < policy.MaxCompactionsPerRun && c.lastAttemptVersion != version &&
+		if c.attempts < policy.MaxCompactionsPerRun && c.lastVersion != version &&
 			balance.ModelRequests > 1 && balance.Output > policy.SummaryMaxBytes && req.Step < ^uint32(0) {
 			if plan, ok := r.planSummary(s, subject, req, p, *balance, blocks, best, target, current.input.limit); ok {
-				c.lastAttemptVersion = version
+				c.lastVersion = version
 				c.attempts++
 				beforeOutput := balance.Output
 				beforeInput := balance.ModelInput
@@ -172,8 +209,7 @@ func (r *Runner) prepareCompaction(s *state, subject contract.SubjectID, req con
 				if next, valid := contextview.AddSummary(best, generated, plan.allowed); valid {
 					checked := prepare(next)
 					if checked.fits() && helps(current, checked, policy.MinSavedTokens) {
-						trace.Selection = "summary"
-						return r.acceptView(s, version, checked)
+						return accept("summary", checked)
 					}
 				}
 			}
@@ -181,19 +217,16 @@ func (r *Runner) prepareCompaction(s *state, subject contract.SubjectID, req con
 	}
 	if hasDeterministic {
 		if next := prepare(deterministic); next.fits() {
-			trace.Selection = "shortened"
-			return r.acceptView(s, version, next)
+			return accept("shortened", next)
 		}
 	}
 	previous := prepare(c.view)
 	if previous.fits() {
-		trace.Selection = "previous"
-		return r.acceptView(s, version, previous)
+		return accept("previous", previous)
 	}
 	original := prepare(contextview.View{})
 	if original.fits() {
-		trace.Selection = "original"
-		return r.acceptView(s, version, original)
+		return accept("original", original)
 	}
 	return r.stopForViews(s, previous, original)
 }
@@ -223,10 +256,9 @@ func recordCoverage(trace *contract.ContextCompactionDiagnostic, index int) {
 }
 
 func (c *compactionState) record(trace contract.ContextCompactionDiagnostic) {
-	const retained = 16
-	if len(c.diagnostics) == retained {
+	if len(c.diagnostics) == retainedDiagnostics {
 		copy(c.diagnostics, c.diagnostics[1:])
-		c.diagnostics = c.diagnostics[:retained-1]
+		c.diagnostics = c.diagnostics[:retainedDiagnostics-1]
 	}
 	c.diagnostics = append(c.diagnostics, trace)
 }
@@ -271,7 +303,7 @@ func helps(previous, next checkedView, minSaved uint64) bool {
 	return current < old && old-current >= minSaved
 }
 
-func (r *Runner) acceptView(s *state, version int, checked checkedView) (checkedView, bool) {
+func (r *Runner) acceptView(s *state, version int, checked checkedView, balance limits, trace contract.ContextCompactionDiagnostic) (checkedView, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.runningLocked() {
@@ -280,8 +312,23 @@ func (r *Runner) acceptView(s *state, version int, checked checkedView) (checked
 	if len(s.request.History)+len(s.messages) != version {
 		return checkedView{err: errMessageVersionChanged}, false
 	}
-	s.compaction.sources.Publish(checked.view.References())
-	s.compaction.view = checked.view
+	c := s.compaction
+	c.record(trace)
+	if d := s.checkpoint; d != nil {
+		// 视图与摘要预算一起落盘。落盘前的在途标记仍能阻止重发。
+		saved := d.data.Compaction
+		saved.View = c.sources.Snapshot(checked.view)
+		saved.Attempts, saved.Version = c.attempts, version
+		saved.Diagnostics = slices.Clone(c.diagnostics)
+		d.data.ModelInFlight, d.data.ModelAdmitted = false, false
+		d.data.Step, d.data.Balance = checked.req.Step, balance
+		if !s.saveLocked() {
+			return checkedView{}, false
+		}
+	}
+	c.lastVersion = version
+	c.sources.Publish(checked.view.References())
+	c.view = checked.view
 	return checked, true
 }
 
@@ -398,7 +445,7 @@ func (r *Runner) generateSummary(s *state, subject contract.SubjectID, checked c
 }
 
 func (r *Runner) readSummary(s *state, subject contract.SubjectID, req contract.ModelRequest, input uint64, balance *limits) (string, uint64, *contract.Usage) {
-	stream, err := r.openModel(s, subject, req, input, balance)
+	stream, err := r.openModel(s, subject, req, input, balance, true)
 	if err != nil || stream == nil {
 		if stream != nil {
 			_ = stream.Close()

@@ -106,7 +106,7 @@ func TestReliabilityConcurrentSessionWaves(t *testing.T) {
 		for wave := range waves {
 			req := request(s.NewRunID())
 			req.Input.Text = fmt.Sprintf("session=%d wave=%d", i, wave)
-			stream := scripted(delta(strings.Repeat("x", 1024)))
+			stream := scripted()
 			t.Cleanup(func() { _ = stream.Close() })
 			streams[req.ID] = stream
 			intents[req.ID] = intent{s, reopened, req, (i+wave)%2 == 0, (i+wave)%3 == 0}
@@ -135,12 +135,13 @@ func TestReliabilityConcurrentSessionWaves(t *testing.T) {
 			if call.Step != 1 || call.Messages[len(call.Messages)-1].User.Text != in.req.Input.Text {
 				t.Fatalf("foreign or repeated model request: %+v", call)
 			}
-			// The second Recv entry proves the oversized delta was published
-			// before Cancel, so overflow assertions do not depend on timing.
-			recv(t, ctx, streams[call.RunID].receiving)
-			recv(t, ctx, streams[call.RunID].receiving)
 			run := client.Run(call.RunID)
 			obs := observe(t, ctx, run)
+			// The second Recv entry proves the oversized delta was published
+			// after subscription and before Cancel.
+			recv(t, ctx, streams[call.RunID].receiving)
+			streams[call.RunID].events <- delta(strings.Repeat("x", 1024))
+			recv(t, ctx, streams[call.RunID].receiving)
 			if in.closeObs {
 				if err := obs.Close(); err != nil {
 					t.Fatal(err)
@@ -209,7 +210,8 @@ func TestReliabilityConcurrentSessionWaves(t *testing.T) {
 				t.Fatalf("concurrent commit: %+v / %+v", a, b)
 			}
 			turn, err := in.reopened.ReadTurn(ctx, uint64(wave+1))
-			if err != nil || turn.Commit != a.receipt || turn.Outcome != want || !reflect.DeepEqual(turn.Messages, first.result.Messages) {
+			if err != nil || turn.Commit != a.receipt || turn.Outcome != want || !reflect.DeepEqual(turn.Stop, first.result.Stop) ||
+				!reflect.DeepEqual(turn.Messages, first.result.Messages) {
 				t.Fatalf("committed delta changed: %+v, %v", turn, err)
 			}
 			if pending, err := in.session.PendingRun(ctx); err != nil || pending != "" {
@@ -305,4 +307,53 @@ func TestReliabilitySessionGrowthBoundary(t *testing.T) {
 		t.Fatalf("pending after rejection: %q, %v", pending, err)
 	}
 	t.Logf("logical disk files/bytes: first=%+v capacity=%+v after_24_rejections=%+v; snapshot=%dB first_version=%d", startUsage, before, after, len(encoded), snapshot.FirstVersion)
+}
+
+func TestSessionVersionAndStopOutsideHistoryWindow(t *testing.T) {
+	ctx := hostContext(t, "alice")
+	root := t.TempDir()
+	model := newProbe(map[superagent.RunID]*controlledStream{})
+	client := reliabilityClient(t, root, model, nil)
+	s := reliabilitySession(t, ctx, client, root, "limit", 2, 2)
+	req := request(s.NewRunID())
+	req.Budget.MaxOutputBytes = pointer(uint64(3))
+	model.streams[req.ID] = scripted(completed("four"))
+	run, err := s.Start(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := wait(t, ctx, run, superagent.BudgetExceeded)
+	if result.Stop == nil || result.Stop.Code != superagent.StopModelOutputLimit || result.Stop.LimitBytes != 3 {
+		t.Fatalf("unexpected budget stop: %+v", result.Stop)
+	}
+	if version, err := s.Version(ctx); err != nil || version != 0 {
+		t.Fatalf("uncommitted version = %d, %v", version, err)
+	}
+	// Reopen from disk and save the original terminal checkpoint.
+	reopened := reliabilitySession(t, ctx, reliabilityClient(t, root, model, nil), root, "limit", 2, 2)
+	receipt, err := reopened.CommitPendingResult(ctx, req.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Snapshot(ctx); !errors.Is(err, superagent.ErrSessionHistoryLimit) {
+		t.Fatalf("expected bounded snapshot to reject latest turn, got %v", err)
+	}
+	version, err := s.Version(ctx)
+	if err != nil || version != 1 {
+		t.Fatalf("committed version = %d, %v", version, err)
+	}
+	for range 2 {
+		turn, err := s.ReadTurn(ctx, version)
+		if err != nil || turn.Commit != receipt || turn.Outcome != result.Outcome || turn.Stop == nil || *turn.Stop != *result.Stop {
+			t.Fatalf("reopened turn = %+v, stop = %+v, %v", turn, turn.Stop, err)
+		}
+		turn.Stop.LimitBytes++
+	}
+	if model.count.Load() != 1 {
+		t.Fatal("reopening a terminal result replayed the model")
+	}
+	other := hostContext(t, "bob")
+	if _, err := s.Version(other); !errors.Is(err, superagent.ErrSessionOwnership) {
+		t.Fatalf("cross-subject version: %v", err)
+	}
 }

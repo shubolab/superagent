@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 
 	"github.com/shubolab/superagent/internal/contract"
 )
@@ -13,7 +14,7 @@ type queuedEvent struct {
 	bytes uint64
 }
 
-// observationBuffer is accessed under the Run state lock after admission.
+// All observers read the same contiguous suffix under the Run state lock.
 type observationBuffer struct {
 	id       contract.RunID
 	capacity uint64
@@ -21,71 +22,64 @@ type observationBuffer struct {
 	seq      uint64
 	queue    []queuedEvent
 	changed  chan struct{}
-	used     bool
-	overflow bool
 	discard  bool
 }
 
 func newObservationBuffer(id contract.RunID, capacity uint64) observationBuffer {
-	return observationBuffer{id: id, capacity: capacity, changed: make(chan struct{})}
+	return observationBuffer{id: id, capacity: capacity}
 }
 
 func (b *observationBuffer) publish(event contract.Event) {
-	if b.discard || b.overflow {
+	if b.discard {
 		return
 	}
+	b.seq++
 	event.RunID = b.id
-	event.Seq = b.seq + 1
-	available := b.capacity - b.bytes
-	if uint64(len(b.id)) > available || uint64(len(event.TextDelta)) > available ||
-		(event.Message != nil && uint64(len(event.Message.Text)) > available) {
-		b.overflow = true
-		b.signal()
-		return
+	event.Seq = b.seq
+	defer b.signal()
+
+	// A single oversized event breaks continuity. Subsequent events still fit
+	// and start a new suffix with their original sequence numbers.
+	var encoded []byte
+	if uint64(len(b.id)) <= b.capacity && uint64(len(event.TextDelta)) <= b.capacity &&
+		(event.Message == nil || uint64(len(event.Message.Text)) <= b.capacity) {
+		encoded, _ = json.Marshal(event)
 	}
-	encoded, _ := json.Marshal(event)
 	size := uint64(len(encoded))
-	if size > available {
-		b.overflow = true
-		b.signal()
+	if size == 0 || size > b.capacity {
+		b.queue = nil
+		b.bytes = 0
 		return
 	}
-	b.seq = event.Seq
+	for b.bytes > b.capacity-size {
+		b.bytes -= b.queue[0].bytes
+		b.queue[0] = queuedEvent{}
+		b.queue = b.queue[1:]
+	}
 	b.queue = append(b.queue, queuedEvent{event: event, bytes: size})
 	b.bytes += size
-	b.signal()
-}
-
-func (b *observationBuffer) pop() contract.Event {
-	first := b.queue[0]
-	b.bytes -= first.bytes
-	b.queue[0] = queuedEvent{}
-	b.queue = b.queue[1:]
-	if len(b.queue) == 0 {
-		b.queue = nil
-	}
-	return first.event
 }
 
 func (b *observationBuffer) abandon() {
-	if !b.discard {
-		b.discard = true
-		b.queue = nil
-		b.bytes = 0
-		b.signal()
-	}
+	b.discard = true
+	b.queue = nil
+	b.bytes = 0
+	b.signal()
 }
 
 func (b *observationBuffer) signal() {
-	close(b.changed)
-	b.changed = make(chan struct{})
+	if b.changed != nil {
+		close(b.changed)
+		b.changed = nil
+	}
 }
 
 type observer struct {
 	run    *state
 	ctx    context.Context
-	stop   func() bool
+	cursor uint64 // Last delivered sequence, or the sequence just before the retained tail.
 	closed bool
+	done   chan struct{}
 }
 
 func (s *state) observe(ctx context.Context) (*observer, error) {
@@ -94,31 +88,21 @@ func (s *state) observe(ctx context.Context) (*observer, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if s.events.used {
-		return nil, contract.ErrObservationAlreadyUsed
-	}
-	s.events.used = true
-	o := &observer{run: s, ctx: ctx}
-	o.stop = context.AfterFunc(ctx, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.events.abandon()
-	})
-	return o, nil
+	// Reconnecting just after an oversized event waits for the next event.
+	cursor := s.events.seq - uint64(len(s.events.queue))
+	return &observer{run: s, ctx: ctx, cursor: cursor, done: make(chan struct{})}, nil
 }
 
 func (o *observer) Recv() (contract.Event, error) {
 	for {
 		event, err, changed := o.next()
 		if changed == nil {
-			if err != nil {
-				o.stop()
-			}
 			return event, err
 		}
 		select {
 		case <-changed:
 		case <-o.ctx.Done():
+		case <-o.done:
 		case <-o.run.done:
 		}
 	}
@@ -128,22 +112,33 @@ func (o *observer) next() (contract.Event, error, <-chan struct{}) {
 	s := o.run
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	b := &s.events
+	evicted := b.seq - uint64(len(b.queue))
 	switch {
 	case o.closed:
 		return contract.Event{}, contract.ErrStreamClosed, nil
 	case o.ctx.Err() != nil:
-		s.events.abandon()
 		return contract.Event{}, o.ctx.Err(), nil
 	case s.checkpointErr != nil:
 		return contract.Event{}, s.checkpointErr, nil
-	case len(s.events.queue) > 0:
-		return s.events.pop(), nil, nil
-	case s.events.overflow:
+	case o.cursor < evicted || (!s.finishedAt.IsZero() && len(b.queue) == 0):
 		return contract.Event{}, contract.ErrObserveOverflow, nil
+	case o.cursor < b.seq:
+		event := b.queue[o.cursor-evicted].event
+		o.cursor++
+		event.Tool = copyValue(event.Tool)
+		event.Message = copyValue(event.Message)
+		if event.Message != nil {
+			event.Message.Calls = slices.Clone(event.Message.Calls)
+		}
+		return event, nil, nil
 	case !s.finishedAt.IsZero():
 		return contract.Event{}, io.EOF, nil
 	default:
-		return contract.Event{}, nil, s.events.changed
+		if b.changed == nil {
+			b.changed = make(chan struct{})
+		}
+		return contract.Event{}, nil, b.changed
 	}
 }
 
@@ -151,8 +146,9 @@ func (o *observer) Close() error {
 	s := o.run
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	o.closed = true
-	o.stop()
-	s.events.abandon()
+	if !o.closed {
+		o.closed = true
+		close(o.done)
+	}
 	return nil
 }

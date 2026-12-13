@@ -41,6 +41,7 @@ const (
 	ReadContextSource
 	ReadArtifact
 	Recover
+	Steer
 	Invoke
 	BeginArtifactOutput
 	SettleArtifactOutput
@@ -62,6 +63,7 @@ type MeshRequest struct {
 	Runner         contract.RunnerRef
 	RunID          contract.RunID
 	Start          contract.StartRequest
+	Steering       string
 	Model          contract.ModelRequest
 	ProfileVersion string
 	Source         ContextSourceRequest

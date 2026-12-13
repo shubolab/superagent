@@ -23,7 +23,9 @@
 
 同一 Step 内，严格递减的 `Balance.ModelRequests` 区分尝试，无需新增持久化字段。每次写入意图复位 `ModelAdmitted`；lease 仅为余额相同的同一次尝试保留并发准入标记，新尝试必须重新准入。重复准入、过期 owner 和旧 revision 继续由原租约边界拒绝。
 
-`ModelInFlight` 在拒绝后及整个退避期间保持 true。成功接收完整结果后才沿原路径清除。若在任一意图写入之后崩溃，恢复仍以 `model_step_interrupted` 停止，既不重发原请求，也不启动下一个重试。工具意图、回执、效果未知和副作用边界不变。压缩与可恢复 Run 原有互斥约束不变；不加入格式兼容或迁移。
+`ModelInFlight` 在拒绝后及整个退避期间保持 true。主请求在完整结果落盘时清除标记。
+[可恢复的压缩摘要](context-compaction-contract.md#可恢复-run)在选定摘要或回退视图与预算一同落盘时清除标记。
+在途标记尚未清除时崩溃，恢复以 `model_step_interrupted` 停止，不重发原请求或启动下一次重试。工具意图、回执、效果未知和副作用边界不变。
 
 ## 停止裁决
 

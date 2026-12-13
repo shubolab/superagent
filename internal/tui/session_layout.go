@@ -2,23 +2,51 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
-
-	"github.com/rivo/uniseg"
+	"time"
 )
 
 func (a *app) drawPicker(rows, width, margin int, write func(...segment), out *strings.Builder) {
 	p := a.picker
-	write(segment{borderTop(" 历史对话 ", width), borderTone})
-	input := p.query.layout(width-7, 1)
-	query, color := input.text[0], normalTone
-	if query == "" {
-		query, color = "搜索标题或会话 ID", mutedTone
-	}
-	write(segment{"│ ", borderTone}, segment{"> ", brandTone}, segment{padCells(query, width-6), color}, segment{" │", borderTone})
-	write(segment{"├" + strings.Repeat("─", width-2) + "┤", borderTone})
-	room := rows - 6
 	choices := a.sessionChoices()
+	room := rows - 6
+	spacious := rows >= 11
+	if spacious {
+		room -= 3
+	}
+	visible := min(max(1, len(choices)), room/2)
+	free := room - 2*visible
+	lines := a.views[a.selected].transcript(width)
+	lines = lines[max(0, len(lines)-free):]
+	for _, line := range lines {
+		write(line...)
+	}
+	for i := len(lines); i < free; i++ {
+		write()
+	}
+
+	write(segment{strings.Repeat("▔", width), borderTone})
+	write(segment{"  恢复会话", brandTone})
+	caretRow := free + 4
+	if spacious {
+		write()
+		caretRow++
+	}
+	input := p.query.layout(width-4, 1)
+	query, color := input.text[0], normalTone
+	if p.query.text() == "" {
+		query, color = "输入以搜索", mutedTone
+	}
+	write(segment{"  ⌕ ", mutedTone}, segment{query, color})
+	workspace := "全部对话"
+	if a.cfg.Workspace != "" {
+		workspace = "当前工作区 · " + plain(filepath.Base(a.cfg.Workspace))
+	}
+	write(segment{"  " + workspace, mutedTone})
+	if spacious {
+		write()
+	}
 	if len(choices) == 0 {
 		text := "暂无历史对话"
 		switch {
@@ -29,42 +57,58 @@ func (a *app) drawPicker(rows, width, margin int, write func(...segment), out *s
 		case p.query.text() != "":
 			text = "没有匹配的对话"
 		}
-		write(segment{"│ ", borderTone}, segment{padCells(text, width-4), mutedTone}, segment{" │", borderTone})
-		room--
+		write(segment{"  " + text, mutedTone})
+		write()
 	} else {
 		p.selected = min(p.selected, len(choices)-1)
-		p.first = min(p.first, max(0, len(choices)-room))
-		p.first = max(0, min(p.first, p.selected), p.selected-room+1)
-		for i := p.first; i < min(p.first+room, len(choices)); i++ {
+		p.first = min(p.first, len(choices)-visible)
+		p.first = max(0, min(p.first, p.selected), p.selected-visible+1)
+		for i := p.first; i < p.first+visible; i++ {
 			item := choices[i]
-			mark, color := "  ", normalTone
+			mark, color := "    ", normalTone
 			if i == p.selected {
-				mark, color = "› ", activeTone
+				mark, color = "  ❯ ", activeTone
 			}
-			badge := ""
+			write(segment{mark + plain(item.title), color})
+			var details []string
+			if !item.updated.IsZero() {
+				details = append(details, sessionAge(time.Since(item.updated)))
+			}
 			if index := a.viewIndex(item.id); index >= 0 {
 				v := a.views[index]
-				if v.op != nil {
-					badge = v.status
-				} else if index == a.selected {
-					badge = "当前"
+				switch {
+				case v.op != nil:
+					details = append(details, v.status)
+				case len(v.queue) > 0:
+					details = append(details, fmt.Sprintf("已暂停 %d 条", len(v.queue)))
+				case index == a.selected:
+					details = append(details, "当前")
 				}
 			}
-			if badge == "" && !item.updated.IsZero() && width >= 34 {
-				badge = item.updated.Local().Format("01-02 15:04")
+			if item.title != string(item.id) {
+				details = append(details, plain(string(item.id)))
 			}
-			if badge != "" {
-				badge = "  " + badge
-			}
-			title := padCells(item.title, width-6-uniseg.StringWidth(badge))
-			write(segment{"│ ", borderTone}, segment{mark + title, color}, segment{badge, mutedTone}, segment{" │", borderTone})
+			write(segment{"    " + strings.Join(details, " · "), mutedTone})
 		}
-		room -= min(room, len(choices)-p.first)
 	}
-	for range room {
-		write(segment{"│" + strings.Repeat(" ", width-2) + "│", borderTone})
+	if spacious {
+		write()
 	}
-	write(segment{"╰" + strings.Repeat("─", width-2) + "╯", borderTone})
-	write(segment{"↑↓ 选择   Enter 打开   Esc 返回", mutedTone})
-	fmt.Fprintf(out, "\x1b[3;%dH\x1b[?25h", margin+5+input.column)
+	write(segment{"  ↑↓ 选择 · Enter 打开 · Esc 取消", mutedTone})
+	fmt.Fprintf(out, "\x1b[%d;%dH\x1b[?25h", caretRow, margin+5+input.column)
+}
+
+func sessionAge(elapsed time.Duration) string {
+	switch {
+	case elapsed < time.Second:
+		return "刚刚"
+	case elapsed < time.Minute:
+		return fmt.Sprintf("%d 秒前", elapsed/time.Second)
+	case elapsed < time.Hour:
+		return fmt.Sprintf("%d 分钟前", elapsed/time.Minute)
+	case elapsed < 24*time.Hour:
+		return fmt.Sprintf("%d 小时前", elapsed/time.Hour)
+	default:
+		return fmt.Sprintf("%d 天前", elapsed/(24*time.Hour))
+	}
 }

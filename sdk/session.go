@@ -23,6 +23,7 @@ type SessionSnapshot struct {
 type SessionTurn struct {
 	Commit   SessionCommit
 	Outcome  contract.RunOutcome
+	Stop     *contract.StopDetail `json:",omitempty"`
 	Messages []contract.Message
 }
 
@@ -85,6 +86,15 @@ func (s *Session) PendingRun(ctx context.Context) (contract.RunID, error) {
 	return idx.Pending.Request.ID, nil
 }
 
+// Version returns the latest committed version without reading the history window.
+func (s *Session) Version(ctx context.Context) (uint64, error) {
+	idx, err := s.index(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return idx.Version, nil
+}
+
 // Snapshot reads the bounded history window used for the next Run.
 func (s *Session) Snapshot(ctx context.Context) (SessionSnapshot, error) {
 	idx, err := s.index(ctx)
@@ -105,7 +115,7 @@ func (s *Session) ReadTurn(ctx context.Context, version uint64) (SessionTurn, er
 		return SessionTurn{}, ErrSessionVersion
 	}
 	turn, err := s.readTurn(ctx, version)
-	return SessionTurn{Commit: SessionCommit(turn.Receipt), Outcome: turn.Outcome, Messages: turn.Messages}, err
+	return SessionTurn{Commit: SessionCommit(turn.Receipt), Outcome: turn.Outcome, Stop: turn.Stop, Messages: turn.Messages}, err
 }
 
 func (s *Session) index(ctx context.Context) (api.State, error) {
@@ -120,8 +130,8 @@ func (s *Session) readTurn(ctx context.Context, version uint64) (api.Turn, error
 	if err != nil {
 		return api.Turn{}, err
 	}
-	digest, err := api.ResultDigest(turn.Outcome, turn.Messages)
-	if err != nil || turn.Version != version || !s.owns(turn.RunID) || digest != turn.Digest {
+	digest, err := api.ResultDigest(turn.Outcome, turn.Messages, turn.Stop)
+	if err != nil || turn.Version != version || !s.owns(turn.RunID) || digest != turn.Digest || !session.ValidStop(turn.Outcome, turn.Stop) {
 		return api.Turn{}, ErrSessionStorage
 	}
 	return turn, nil

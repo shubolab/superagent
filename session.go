@@ -22,6 +22,7 @@ type SessionSnapshot struct {
 type SessionTurn struct {
 	Commit   SessionCommit
 	Outcome  RunOutcome
+	Stop     *StopDetail `json:",omitempty"`
 	Messages []Message
 }
 
@@ -57,6 +58,11 @@ func (s *Session) NewRunID() RunID { return (*sdk.Session)(s).NewRunID() }
 // PendingRun returns the uncommitted RunID, or an empty ID when the session is idle.
 func (s *Session) PendingRun(ctx context.Context) (RunID, error) {
 	return (*sdk.Session)(s).PendingRun(ctx)
+}
+
+// Version returns the latest committed version without reading the history window.
+func (s *Session) Version(ctx context.Context) (uint64, error) {
+	return (*sdk.Session)(s).Version(ctx)
 }
 
 // Snapshot reads the bounded history window used for the next Run.

@@ -29,6 +29,8 @@ const (
 )
 
 type Options struct {
+	// Effort 仅用于支持 output_config.effort 的模型，空值沿用模型默认行为。
+	Effort          string
 	MaxOutputTokens uint64
 	InputProfiles   map[string]InputProfile
 	Authentication  Authentication
@@ -39,6 +41,7 @@ type Client struct {
 	endpoint        string
 	countEndpoint   string
 	key             string
+	effort          string
 	tokens          uint64
 	http            *http.Client
 	profiles        map[string]InputProfile
@@ -51,7 +54,19 @@ var (
 	errClosed  = errors.New("anthropic stream closed")
 )
 
+// ValidEffort 检查协议允许的推理强度，具体档位取决于模型。
+func ValidEffort(effort string) bool {
+	switch effort {
+	case "", "low", "medium", "high", "xhigh", "max":
+		return true
+	}
+	return false
+}
+
 func New(endpoint, key string, options Options) (*Client, error) {
+	if !ValidEffort(options.Effort) {
+		return nil, errRequest
+	}
 	if options.Authentication != "" && options.Authentication != AuthAPIKey && options.Authentication != AuthBearer {
 		return nil, errRequest
 	}
@@ -78,7 +93,7 @@ func New(endpoint, key string, options Options) (*Client, error) {
 	}
 	createEndpoint := u.String()
 	u.Path += "/count_tokens"
-	return &Client{endpoint: createEndpoint, countEndpoint: u.String(), key: key, tokens: options.MaxOutputTokens, http: client,
+	return &Client{endpoint: createEndpoint, countEndpoint: u.String(), key: key, tokens: options.MaxOutputTokens, effort: options.Effort, http: client,
 		profiles: maps.Clone(options.InputProfiles), authentication: options.Authentication, discardThinking: options.DiscardThinking}, nil
 }
 
@@ -155,13 +170,18 @@ func (c *Client) Close(context.Context) error {
 	return nil
 }
 
+type outputConfig struct {
+	Effort string `json:"effort"`
+}
+
 type messageRequest struct {
-	Model     string    `json:"model"`
-	MaxTokens uint64    `json:"max_tokens,omitempty"`
-	Stream    bool      `json:"stream,omitempty"`
-	System    string    `json:"system,omitempty"`
-	Messages  []message `json:"messages"`
-	Tools     []tool    `json:"tools,omitempty"`
+	OutputConfig *outputConfig `json:"output_config,omitempty"`
+	Model        string        `json:"model"`
+	MaxTokens    uint64        `json:"max_tokens,omitempty"`
+	Stream       bool          `json:"stream,omitempty"`
+	System       string        `json:"system,omitempty"`
+	Messages     []message     `json:"messages"`
+	Tools        []tool        `json:"tools,omitempty"`
 }
 
 type message struct {
@@ -198,6 +218,9 @@ func (c *Client) requestBody(model string, tokens uint64, req contract.ModelRequ
 	protocol := contract.ErrModelResponseProtocol
 	callIDs := make(map[string]bool)
 	body := messageRequest{Model: model, MaxTokens: tokens, Stream: true, System: req.Instruction, Messages: []message{}}
+	if c.effort != "" {
+		body.OutputConfig = &outputConfig{Effort: c.effort}
+	}
 	for _, m := range req.Tools {
 		if !providerName(string(m.Ref)) || !contract.JSONObject(m.InputSchema) {
 			return encodedRequest{}, protocol

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/shubolab/superagent/internal/contract"
@@ -233,12 +234,21 @@ func (a *activity) finish(s *state) {
 	s.publishFinishedLocked(cleanup)
 }
 
+func (r *Runner) toolEvent(s *state, call contract.ModelToolCall, result *contract.ToolResult) *contract.ToolEvent {
+	event := &contract.ToolEvent{CallID: call.CallID, Tool: call.Tool}
+	if slices.Contains(s.request.Tools, call.Tool) {
+		event.Target, event.Preview = environment.ToolPreview(r.tools[call.Tool].Tool, call, result)
+	}
+	return event
+}
+
 func (r *Runner) toolBatch(s *state, a *activity, balance *limits, assistant *contract.AssistantMessage) bool {
 	pending := []contract.Message{{Assistant: assistant}}
 	selected := make(map[contract.ToolRef]bool, len(s.request.Tools))
 	for _, tool := range s.request.Tools {
 		selected[tool] = true
 	}
+	var batchCtx context.Context
 	for i, call := range assistant.ToolCalls {
 		if d := s.checkpoint; d != nil && i < len(d.data.ToolResults) {
 			result := d.data.ToolResults[i]
@@ -256,7 +266,11 @@ func (r *Runner) toolBatch(s *state, a *activity, balance *limits, assistant *co
 			_, currentlyAllowed := r.permissions[a.env.Run.Subject][call.Tool]
 			allowed = allowed && currentlyAllowed
 		}
-		result, usable := r.callTool(s, a, balance, call, allowed)
+		if batchCtx == nil {
+			// 已有回执的调用不再参与审批。新模型回复和恢复后的剩余批次各自重新授权。
+			batchCtx = environment.WithCommandBatch(s.ctx, s.request.ID, assistant.ToolCalls[i:])
+		}
+		result, usable := r.callTool(batchCtx, s, a, balance, call, allowed)
 		if !usable {
 			return false
 		}
@@ -276,7 +290,7 @@ func (r *Runner) toolBatch(s *state, a *activity, balance *limits, assistant *co
 	return true
 }
 
-func (r *Runner) callTool(s *state, a *activity, balance *limits, call contract.ModelToolCall, allowed bool) (contract.ToolResult, bool) {
+func (r *Runner) callTool(batchCtx context.Context, s *state, a *activity, balance *limits, call contract.ModelToolCall, allowed bool) (contract.ToolResult, bool) {
 	if balance.ToolRequests == 0 {
 		s.failTool(contract.StopToolRequestLimit, call.CallID, s.budget.ToolRequests)
 		return contract.ToolResult{}, false
@@ -300,7 +314,13 @@ func (r *Runner) callTool(s *state, a *activity, balance *limits, call contract.
 	}
 	reject := func(code string) (contract.ToolResult, bool) {
 		result := skippedTool(req, code)
-		return result, s.settleTool(balance, req, result, contract.ToolStatusRejected, false, 0, true, 0, nil)
+		return result, r.settleTool(s, balance, req, result, contract.ToolStatusRejected, false, 0, true, 0, nil)
+	}
+	s.mu.Lock()
+	superseded := len(s.steers) != 0
+	s.mu.Unlock()
+	if superseded {
+		return reject("user_requirements_changed")
 	}
 	if !allowed {
 		return reject("tool_not_authorized")
@@ -340,6 +360,10 @@ func (r *Runner) callTool(s *state, a *activity, balance *limits, call contract.
 	}
 	if s.request.Takeover {
 		s.mu.Lock()
+		if len(s.steers) != 0 {
+			s.mu.Unlock()
+			return reject("user_requirements_changed")
+		}
 		saved := s.runningLocked() && s.recordToolIntent(e, req, *balance)
 		s.mu.Unlock()
 		if !saved {
@@ -370,7 +394,8 @@ func (r *Runner) callTool(s *state, a *activity, balance *limits, call contract.
 	}
 
 	s.mu.Lock()
-	if !s.runningLocked() || !s.recordToolIntent(e, req, *balance) {
+	steered := len(s.steers) != 0
+	if !s.runningLocked() || steered || !s.recordToolIntent(e, req, *balance) {
 		s.mu.Unlock()
 		if e.Grant != "" {
 			_, _ = a.cleanupCall(mesh.RevokeEnvironment, e, contract.ReceiptKey{})
@@ -380,11 +405,14 @@ func (r *Runner) callTool(s *state, a *activity, balance *limits, call contract.
 				a.cleanupPending = true
 			}
 		}
+		if steered {
+			return reject("user_requirements_changed")
+		}
 		return contract.ToolResult{}, false
 	}
 	s.activeCall = req.CallID
 	s.events.publish(contract.Event{
-		Kind: contract.EventToolDispatched, Step: s.step, Tool: &contract.ToolEvent{CallID: req.CallID, Tool: req.Tool},
+		Kind: contract.EventToolDispatched, Step: s.step, Tool: r.toolEvent(s, call, nil),
 	})
 	var key contract.ReceiptKey
 	if d := s.checkpoint; d != nil {
@@ -393,6 +421,9 @@ func (r *Runner) callTool(s *state, a *activity, balance *limits, call contract.
 	s.mu.Unlock()
 
 	invokeCtx := s.ctx
+	if binding.Spec.NeedsWorkspaceWrite && binding.Spec.NeedsArtifactOutput {
+		invokeCtx = batchCtx
+	}
 	if binding.Spec.NeedsContextSource {
 		invokeCtx = contract.WithContextSource(invokeCtx, invocationSource{state: s, call: req.CallID})
 	}
@@ -437,7 +468,7 @@ func (r *Runner) callTool(s *state, a *activity, balance *limits, call contract.
 	if key.Remote != (contract.RemoteToolIdentity{}) {
 		s.recordRemoteCleanup(remoteCleanup)
 	}
-	ok := s.settleTool(balance, req, result, toolStatus(result), true, measured, verified, raw, nil)
+	ok := r.settleTool(s, balance, req, result, toolStatus(result), true, measured, verified, raw, nil)
 	if ok && key.Remote != (contract.RemoteToolIdentity{}) && result.State != contract.ToolExecutionNotExecuted {
 		ok = r.ensureRemoteWorkspace(s, a, key.Tool, key.Remote)
 	}
@@ -541,7 +572,7 @@ func (a *activity) cleanupCall(op mesh.Operation, e mesh.EnvironmentRequest, key
 	}
 }
 
-func (s *state) settleTool(balance *limits, req contract.ToolRequest, result contract.ToolResult, status contract.ToolStatus,
+func (r *Runner) settleTool(s *state, balance *limits, req contract.ToolRequest, result contract.ToolResult, status contract.ToolStatus,
 	dispatched bool, measured uint64, verified bool, raw uint64, evidence *contract.WriteEvidenceRef) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -555,14 +586,23 @@ func (s *state) settleTool(balance *limits, req contract.ToolRequest, result con
 	}
 	balance.Scan -= measured
 	balance.Raw -= raw
-	var code string
-	if !contract.ValidToolResult(result, req.RunID, req.CallID) {
-		status = contract.ToolStatusUnknown
-	} else if result.Reason != nil {
-		code = result.Reason.Code
+	call := contract.ModelToolCall{CallID: req.CallID, Tool: req.Tool, Arguments: req.Arguments}
+	if d := s.checkpoint; d != nil && req.Arguments == nil {
+		// 核对回执时不重发参数，从已验证的检查点还原对应调用。
+		call = d.data.Pending.ToolCalls[len(d.data.ToolResults)]
 	}
-	event := contract.Event{Kind: contract.EventToolCompleted, Step: s.step,
-		Tool: &contract.ToolEvent{CallID: req.CallID, Tool: req.Tool, Status: status, Code: code}}
+	var receipt *contract.ToolResult
+	if contract.ValidToolResult(result, req.RunID, req.CallID) {
+		receipt = &result
+	} else {
+		status = contract.ToolStatusUnknown
+	}
+	tool := r.toolEvent(s, call, receipt)
+	tool.Status = status
+	if receipt != nil && receipt.Reason != nil {
+		tool.Code = receipt.Reason.Code
+	}
+	event := contract.Event{Kind: contract.EventToolCompleted, Step: s.step, Tool: tool}
 	if !s.request.Takeover {
 		s.events.publish(event)
 	}

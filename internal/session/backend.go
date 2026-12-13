@@ -59,7 +59,7 @@ func (b Backend) ReadWindow(ctx context.Context, version, first, limit uint64, e
 }
 
 func publicTurn(turn Turn) api.Turn {
-	return api.Turn{Receipt: api.Receipt(turn.Receipt), RequestDigest: turn.RequestDigest, Outcome: turn.Outcome, Messages: turn.Messages}
+	return api.Turn{Receipt: api.Receipt(turn.Receipt), RequestDigest: turn.RequestDigest, Outcome: turn.Outcome, Stop: turn.Stop, Messages: turn.Messages}
 }
 
 func (b Backend) WithAdmission(ctx context.Context, id contract.RunID, work func(context.Context) error) error {
@@ -161,6 +161,10 @@ func (b Backend) LookupCommit(ctx context.Context, id contract.RunID) (record ap
 
 func (b Backend) Seal(ctx context.Context, turn api.Turn) error {
 	return b.lockedIndex(ctx, func(idx Index) error {
+		digest, err := api.ResultDigest(turn.Outcome, turn.Messages, turn.Stop)
+		if err != nil || digest != turn.Digest {
+			return ErrContent
+		}
 		if receipt, ok := idx.Receipt(turn.RunID); ok {
 			if api.Receipt(receipt) != turn.Receipt {
 				return ErrContent
@@ -174,11 +178,10 @@ func (b Backend) Seal(ctx context.Context, turn api.Turn) error {
 		if turn.Version != idx.Version+1 {
 			return ErrVersion
 		}
-		digest, err := resultDigest(turn.Outcome, turn.Messages)
-		if err != nil || digest != turn.Digest || pending.RequestDigest != turn.RequestDigest {
+		if pending.RequestDigest != turn.RequestDigest {
 			return ErrContent
 		}
-		_, _, err = b.PrepareCommit(idx, turn.RunID, &contract.Result{RunID: turn.RunID, Outcome: turn.Outcome, Messages: turn.Messages})
+		_, _, err = b.PrepareCommit(idx, turn.RunID, &contract.Result{RunID: turn.RunID, Outcome: turn.Outcome, Stop: turn.Stop, Messages: turn.Messages})
 		return err
 	})
 }

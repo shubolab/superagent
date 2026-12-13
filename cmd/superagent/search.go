@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/shubolab/superagent"
@@ -14,79 +16,89 @@ import (
 
 const scanLimit = 1 << 20
 
-type searchAssembly struct {
+type workspaceAssembly struct {
 	environment sdk.EnvironmentProvider
 	requirement sdk.EnvironmentRequirement
-	tool        sdk.LocalToolBinding
+	tools       map[sdk.ToolRef]sdk.LocalToolBinding
 }
 
-func configureSearch(ctx context.Context, workspace, state string, parallel int) (searchAssembly, error) {
+func configureWorkspace(ctx context.Context, workspace, state string, coding *sdk.CodingConfig) (workspaceAssembly, error) {
 	if strings.TrimSpace(workspace) == "" {
-		return searchAssembly{}, errors.New("需要有效的 -workspace 目录")
+		return workspaceAssembly{}, errors.New("需要有效的 -workspace 目录")
 	}
 	absolute, err := filepath.Abs(workspace)
 	if err != nil {
-		return searchAssembly{}, fmt.Errorf("无效的 -workspace: %w", err)
+		return workspaceAssembly{}, fmt.Errorf("无效的 -workspace: %w", err)
 	}
 	root, err := filepath.EvalSymlinks(absolute)
 	if err != nil {
-		return searchAssembly{}, fmt.Errorf("无效的 -workspace: %w", err)
+		return workspaceAssembly{}, fmt.Errorf("无效的 -workspace: %w", err)
 	}
 	// The runner keeps the original state path as part of its session authority.
 	physicalState, err := resolveStatePath(state)
 	if err != nil {
-		return searchAssembly{}, fmt.Errorf("无效的状态目录: %w", err)
+		return workspaceAssembly{}, fmt.Errorf("无效的状态目录: %w", err)
 	}
 	receiptDir := filepath.Join(physicalState, "search-receipts")
-	for _, dir := range []string{physicalState, receiptDir, filepath.Join(physicalState, "runs"), filepath.Join(physicalState, "sessions")} {
+	for _, dir := range []string{physicalState, receiptDir, filepath.Join(physicalState, "runs"), filepath.Join(physicalState, "sessions"), filepath.Join(physicalState, "artifacts")} {
 		resolved, err := resolveStatePath(dir)
 		if err != nil {
-			return searchAssembly{}, fmt.Errorf("无法核对状态目录: %w", err)
+			return workspaceAssembly{}, fmt.Errorf("无法核对状态目录: %w", err)
 		}
 		inside, err := directoriesOverlap(root, resolved)
 		if err != nil {
-			return searchAssembly{}, fmt.Errorf("无法核对工作区和状态目录: %w", err)
+			return workspaceAssembly{}, fmt.Errorf("无法核对工作区和状态目录: %w", err)
 		}
 		if inside {
-			return searchAssembly{}, errors.New("工作区与状态目录不能重叠")
+			return workspaceAssembly{}, errors.New("工作区与状态目录不能重叠")
 		}
 	}
-	const workspaceRef sdk.WorkspaceRef = "search-root"
-	env, err := sdk.NewLocalReadEnvironmentWithOptions(map[sdk.WorkspaceRef]sdk.WorkspaceConfig{
-		workspaceRef: {Root: root, ReadPrefixes: []string{"."}},
-	}, sdk.LocalReadEnvironmentOptions{MaxScanBytes: scanLimit, MaxConcurrentReads: parallel})
+	var env sdk.EnvironmentProvider
+	var tools map[sdk.ToolRef]sdk.LocalToolBinding
+	var workspaceRef sdk.WorkspaceRef = "search-root"
+	if coding != nil {
+		workspaceRef = "coding-root"
+		coding.Root, coding.Workspace = root, workspaceRef
+		env, tools, err = sdk.NewCodingWorkspace(*coding)
+	} else {
+		env, err = sdk.NewLocalReadEnvironment(map[sdk.WorkspaceRef]sdk.WorkspaceConfig{
+			workspaceRef: {Root: root, ReadPrefixes: []string{"."}},
+		})
+		tools = map[sdk.ToolRef]sdk.LocalToolBinding{"search": sdk.NewBoundedFileSearch()}
+	}
 	if err != nil {
-		return searchAssembly{}, fmt.Errorf("无法装配只读工作区: %w", err)
+		return workspaceAssembly{}, err
 	}
 	identity, err := env.(sdk.RecoveryWorkspace).RecoveryWorkspace(ctx, sdk.RunScope{Workspace: workspaceRef})
 	if err != nil {
-		return searchAssembly{}, fmt.Errorf("无法核对工作区身份: %w", err)
+		return workspaceAssembly{}, fmt.Errorf("无法核对工作区身份: %w", err)
 	}
 	// Keep the logical runner and its legacy text binding. Search pins the actual
 	// directory in its own environment reference, which is part of the frozen request.
 	key, err := durable.Digest([2]string{root, identity})
 	if err != nil {
-		return searchAssembly{}, err
+		return workspaceAssembly{}, err
 	}
 	requirement := sdk.EnvironmentRequirement{Ref: sdk.EnvironmentRef("search-" + key), Workspace: workspaceRef}
-	binding := sdk.NewBoundedFileSearch()
-	binding.Tool, err = sdk.NewLocalReceiptTool(receiptDir, binding.Tool)
-	if err != nil {
-		return searchAssembly{}, err
+	for name, binding := range tools {
+		binding.Tool, err = sdk.NewLocalReceiptTool(receiptDir, binding.Tool)
+		if err != nil {
+			return workspaceAssembly{}, err
+		}
+		tools[name] = binding
 	}
-	return searchAssembly{env, requirement, binding}, nil
+	return workspaceAssembly{env, requirement, tools}, nil
 }
 
-func (s searchAssembly) bind(cfg *sdk.MeshConfig, runner *sdk.RunnerConfig, req *sdk.StartRequest) {
+func (s workspaceAssembly) bind(cfg *sdk.MeshConfig, runner *sdk.RunnerConfig, req *sdk.StartRequest) {
 	cfg.LocalEnvironments = map[sdk.EnvironmentRef]sdk.EnvironmentProvider{s.requirement.Ref: s.environment}
-	cfg.LocalTools = map[sdk.ToolRef]sdk.LocalToolBinding{"search": s.tool}
-	runner.AllowedTools = map[sdk.SubjectID]map[sdk.ToolRef]sdk.ToolPermission{
-		"terminal": {"search": {Environment: s.requirement, ReadPrefix: "."}},
+	cfg.LocalTools = s.tools
+	access := make(map[sdk.ToolRef]sdk.ToolPermission)
+	for ref, binding := range s.tools {
+		access[ref] = sdk.ToolPermission{Environment: s.requirement, ReadPrefix: ".", AllowArtifacts: binding.Spec.NeedsArtifactOutput, AllowWorkspaceWrite: binding.Spec.NeedsWorkspaceWrite}
 	}
-	runner.DefaultBudget.MaxToolRequests = pointer(uint64(2))
-	runner.DefaultBudget.MaxToolScanBytes = pointer(uint64(scanLimit))
-	runner.BudgetCaps = runner.DefaultBudget
-	req.Tools, req.Environment = []sdk.ToolRef{"search"}, &s.requirement
+	runner.AllowedTools = map[sdk.SubjectID]map[sdk.ToolRef]sdk.ToolPermission{terminalSubject: access}
+	req.Tools, req.Environment = slices.Sorted(maps.Keys(s.tools)), &s.requirement
 }
 
 // A new state directory may be missing. Resolve the deepest existing ancestor

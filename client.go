@@ -43,6 +43,11 @@ func (r *Run) Wait(ctx context.Context) (Result, error) {
 	return (*sdk.Run)(r).Wait(ctx)
 }
 
+// Steer 向进行中的本轮补充要求。返回成功表示已接收，已派发的工具继续执行。
+func (r *Run) Steer(ctx context.Context, text string) error {
+	return (*sdk.Run)(r).Steer(ctx, text)
+}
+
 func (r *Run) Cancel(ctx context.Context) error {
 	return (*sdk.Run)(r).Cancel(ctx)
 }

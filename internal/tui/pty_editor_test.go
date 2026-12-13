@@ -18,9 +18,9 @@ func TestPTYComposerAndResize(t *testing.T) {
 	r.send("\x1b[200~第一行\r\n第二行👩‍💻Z\x04\x1b[201~")
 	r.expect("第一行", "第二行👩‍💻Z")
 	r.noDispatch()
-	r.send("\x1b[D\x7f\t")
+	r.send("\x1b[D\x7f\x1b\t")
 	r.expect("[乙]")
-	r.send("乙的草稿\t")
+	r.send("乙的草稿\x1b\t")
 	r.expect("[甲]", "第一行", "第二行Z")
 	if err := pty.Setsize(r.master, &pty.Winsize{Rows: 12, Cols: 42}); err != nil {
 		t.Fatal(err)
@@ -36,9 +36,9 @@ func TestPTYComposerAndResize(t *testing.T) {
 	r.send("\x1b[5~")
 	r.expect("历史")
 	call.text("\n最新输出")
-	r.send("\t")
+	r.send("\x1b\t")
 	r.expect("[乙]", "乙的草稿")
-	r.send("\t")
+	r.send("\x1b\t")
 	if frame = r.expect("[甲 · 运行中]", "历史"); strings.Contains(frame, "最新输出") {
 		t.Fatal("background output jumped the history viewport to the bottom")
 	}

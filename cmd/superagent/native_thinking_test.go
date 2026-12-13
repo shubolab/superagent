@@ -35,7 +35,7 @@ func commandNativeThinkingRecovery(t *testing.T, binary string) {
 	if before.Pending == nil || before.Pending.Continuation == nil || before.Pending.Continuation.RunID != id {
 		t.Fatal("native continuation did not reach the original tool checkpoint")
 	}
-	frame := old.expect("[甲 · 运行中]", "工具 · search")
+	frame := old.expect("[甲 · 运行中]", "Search(")
 	rejectFrame(t, frame, signature)
 	rejectFrame(t, frame, sealed)
 	old.stop(true)
@@ -59,7 +59,7 @@ func commandNativeThinkingRecovery(t *testing.T, binary string) {
 		t.Fatalf("replayed the wrong assistant block layout: %+v", blocks)
 	}
 	resumed.answer("native continuation complete")
-	frame = current.expect("[甲 · 已完成]", "助手 · native continuation complete")
+	frame = current.expect("[甲 · 已完成]", "⏺ native continuation complete")
 	rejectFrame(t, frame, signature)
 	rejectFrame(t, frame, sealed)
 	current.stop(false)
@@ -151,7 +151,7 @@ func commandNativeThinkingMultiRound(t *testing.T, binary string) {
 			assertSignedTurn(t, final, 1, firstID)
 			assertSignedTurn(t, final, 3, secondID)
 			final.answer("both signatures continued")
-			last.expect("[甲 · 已完成]", "助手 · both signatures continued")
+			last.expect("[甲 · 已完成]", "⏺ both signatures continued")
 			last.stop(false)
 			s.probeCount("invoke", id, 2)
 			s.probeCount("execute", id, 2)

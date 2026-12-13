@@ -270,7 +270,7 @@ func (r *rig) launch() {
 	done := make(chan error, 1)
 	go func() { done <- r.app.terminal(slave, slave) }()
 	r.t.Cleanup(func() {
-		_, _ = master.Write([]byte{'\x04'})
+		_, _ = master.Write([]byte{'\x03', '\x04', '\x04'})
 		select {
 		case err := <-done:
 			if err != nil && !errors.Is(err, os.ErrClosed) {
@@ -359,7 +359,7 @@ func (r *rig) holdA() modelCall {
 	if id := recv(r.t, r.ctx, r.tool.entered); id != call.request.RunID {
 		r.t.Fatal(id)
 	}
-	r.expect("[甲 · 运行中]", "工具 · slow")
+	r.expect("[甲 · 运行中]", "slow()")
 	return call
 }
 

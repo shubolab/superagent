@@ -82,3 +82,64 @@ func (s *Store) ReadSource(ctx context.Context, ref contract.ContextSourceRef, o
 	end := offset + min(uint64(len(entry.raw))-offset, maxBytes, s.pageBytes)
 	return contract.ContextSourcePage{Content: []byte(entry.raw[offset:end]), NextOffset: end, EOF: end == uint64(len(entry.raw))}, nil
 }
+
+// Snapshot 保存已发布的引用与摘要，原文由消息块重建。
+type Snapshot struct {
+	Sources map[int]SourceBinding
+	Summary []contract.ContextSummaryEntry
+}
+
+// SourceBinding 记录原文句柄及当前视图是否用该句柄缩减了正文。
+type SourceBinding struct {
+	Ref       contract.ContextSourceRef
+	Shortened bool `json:",omitempty"`
+}
+
+// Snapshot 保留先前已发布的引用，即使当前视图已经回退到完整原文。
+func (s *Store) Snapshot(view View) Snapshot {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := Snapshot{Sources: make(map[int]SourceBinding), Summary: view.Summary}
+	for start, ref := range s.refs {
+		short := view.Shortened[start] == ref
+		if short || view.Hidden[start] || s.entries[ref].published {
+			out.Sources[start] = SourceBinding{Ref: ref, Shortened: short}
+		}
+	}
+	return out
+}
+
+// Restore 按生成摘要时的来源检查重建被覆盖的消息块。
+func (snapshot Snapshot) Restore(blocks []Block, pageBytes uint64) (*Store, View, bool) {
+	store := NewStore(pageBytes)
+	view := View{}.Copy()
+	allowed := make(map[contract.ContextSourceRef]int)
+	for _, block := range blocks {
+		binding, ok := snapshot.Sources[block.Start]
+		if !ok {
+			continue
+		}
+		ref := binding.Ref
+		if _, repeated := store.entries[ref]; ref == "" || repeated || block.Protected {
+			return nil, View{}, false
+		}
+		store.entries[ref] = source{raw: encodeSource(block.Messages), published: true}
+		store.refs[block.Start] = ref
+		if binding.Shortened {
+			view.Shortened[block.Start] = ref
+		} else {
+			allowed[ref] = block.Start
+		}
+	}
+	if len(store.refs) != len(snapshot.Sources) {
+		return nil, View{}, false
+	}
+	if len(snapshot.Summary) != 0 {
+		var ok bool
+		view, ok = AddSummary(view, snapshot.Summary, allowed)
+		if !ok {
+			return nil, View{}, false
+		}
+	}
+	return store, view, true
+}

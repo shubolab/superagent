@@ -200,7 +200,7 @@ func (r *Runner) Start(ctx context.Context, subject contract.SubjectID, req cont
 	}
 	s := newState(req, budget, now.Add(budget.Timeout), r.observeBufferBytes)
 	if policy != nil {
-		s.compaction = &compactionState{sources: contextview.NewStore(policy.SourcePageBytes)}
+		s.compaction = newCompaction(policy)
 	}
 	r.runs[key] = s
 	r.authorizeStorage(s, subject)

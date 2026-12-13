@@ -15,6 +15,8 @@ const maxComposerRows = 5
 type composer struct {
 	draft  []rune
 	cursor int
+	killed string
+	goal   int
 }
 
 func (c composer) text() string { return string(c.draft) }
@@ -27,6 +29,7 @@ func (c *composer) replace(text string) {
 func isJoiner(r rune) bool { return r == '\u200c' || r == '\u200d' }
 
 func (c *composer) edit(key keyEvent) {
+	c.goal = 0
 	switch key.kind {
 	case insert:
 		var add []rune
@@ -63,11 +66,50 @@ func (c *composer) edit(key keyEvent) {
 		_, c.cursor = c.line()
 	case clearLine:
 		start, _ := c.line()
-		c.draft = slices.Delete(c.draft, start, c.cursor)
-		c.cursor = start
-	case moveUp, moveDown:
-		c.vertical(key.kind)
+		c.kill(start, c.cursor)
+	case killEnd:
+		_, end := c.line()
+		if end == c.cursor && end < len(c.draft) {
+			end++
+		}
+		c.kill(c.cursor, end)
+	case killWord:
+		c.kill(c.previousWord(), c.cursor)
+	case yank:
+		c.edit(keyEvent{kind: insert, text: c.killed})
+	case wordLeft:
+		c.cursor = c.previousWord()
+		c.alignCursor()
+	case wordRight:
+		for c.cursor < len(c.draft) && unicode.IsSpace(c.draft[c.cursor]) {
+			c.cursor++
+		}
+		for c.cursor < len(c.draft) && !unicode.IsSpace(c.draft[c.cursor]) {
+			c.cursor++
+		}
+		c.alignCursor()
 	}
+}
+
+func (c *composer) kill(start, end int) {
+	if start == end {
+		return
+	}
+	c.killed = string(c.draft[start:end])
+	c.draft = slices.Delete(c.draft, start, end)
+	c.cursor = start
+	c.alignCursor()
+}
+
+func (c composer) previousWord() int {
+	pos := c.cursor
+	for pos > 0 && unicode.IsSpace(c.draft[pos-1]) {
+		pos--
+	}
+	for pos > 0 && !unicode.IsSpace(c.draft[pos-1]) {
+		pos--
+	}
+	return pos
 }
 
 func (c *composer) alignCursor() {
@@ -110,63 +152,87 @@ func (c composer) line() (start, end int) {
 	return start, end
 }
 
-func (c *composer) vertical(direction keyKind) {
-	start, end := c.line()
-	column := uniseg.StringWidth(string(c.draft[start:c.cursor]))
-	if direction == moveUp && start > 0 {
-		c.cursor = start - 1
-	} else if direction == moveDown && end < len(c.draft) {
-		c.cursor = end + 1
-	} else {
-		return
+// 用渲染时的折行和字素宽度移动；抵达首尾行后由调用方处理历史。
+func (c *composer) vertical(direction keyKind, width int) bool {
+	if width <= 0 {
+		width = maxDraftRunes*2 + 1
 	}
-	start, end = c.line()
-	c.cursor = start
-	graphemes := uniseg.NewGraphemes(string(c.draft[start:end]))
-	for graphemes.Next() && graphemes.Width() <= column {
-		column -= graphemes.Width()
-		c.cursor += utf8.RuneCountInString(graphemes.Str())
+	rows := c.rows(width)
+	i := rows.row + 1
+	if direction == moveUp {
+		i = rows.row - 1
 	}
+	if i < 0 || i >= len(rows.text) {
+		return false
+	}
+	if c.goal == 0 {
+		c.goal = rows.column + 1
+	}
+	col := c.goal - 1
+	c.cursor = rows.starts[i]
+	g := uniseg.NewGraphemes(rows.text[i])
+	for g.Next() && g.Width() <= col {
+		end := c.cursor + utf8.RuneCountInString(g.Str())
+		if i+1 < len(rows.starts) && end == rows.starts[i+1] {
+			break // 软换行的行尾光标在下一行开头。
+		}
+		col -= g.Width()
+		c.cursor = end
+	}
+	return true
 }
 
 type inputRows struct {
 	text        []string
+	starts      []int
 	row, column int
 }
 
 func (c composer) layout(width, height int) inputRows {
-	var rows []string
+	rows := c.rows(width)
+	start := max(0, min(rows.row-height/2, len(rows.text)-height))
+	end := min(start+height, len(rows.text))
+	rows.text, rows.starts = rows.text[start:end], rows.starts[start:end]
+	rows.row -= start
+	return rows
+}
+
+func (c composer) rows(width int) inputRows {
+	var rows inputRows
 	var line strings.Builder
-	var row, column, used, pos int
+	var used, pos int
 	graphemes := uniseg.NewGraphemes(c.text())
 	advance := func() {
-		rows = append(rows, line.String())
+		rows.text = append(rows.text, line.String())
 		line.Reset()
 		used = 0
 	}
+	rows.starts = append(rows.starts, 0)
 	for graphemes.Next() {
 		part, cells := graphemes.Str(), graphemes.Width()
 		if part != "\n" && used > 0 && used+cells > width {
 			advance()
+			rows.starts = append(rows.starts, pos)
 		}
 		if pos == c.cursor {
-			row, column = len(rows), used
+			rows.row, rows.column = len(rows.text), used
 		}
+		pos += utf8.RuneCountInString(part)
 		if part == "\n" {
 			advance()
+			rows.starts = append(rows.starts, pos)
 		} else {
 			line.WriteString(part)
 			used += cells
 		}
-		pos += utf8.RuneCountInString(part)
+	}
+	if used == width {
+		advance()
+		rows.starts = append(rows.starts, pos)
 	}
 	if pos == c.cursor {
-		if used == width {
-			advance()
-		}
-		row, column = len(rows), used
+		rows.row, rows.column = len(rows.text), used
 	}
 	advance()
-	start := max(0, min(row-height/2, len(rows)-height))
-	return inputRows{rows[start:min(start+height, len(rows))], row - start, column}
+	return rows
 }

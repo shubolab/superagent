@@ -32,9 +32,9 @@ go run ./examples/recovery
 
 | 已实现 | 范围 |
 | --- | --- |
-| Go SDK | `Start`、`Observe`、`Wait`、`Cancel`；多轮模型/工具循环；宿主可替换模型、工具、环境和会话存储 |
-| 工具与预算 | 按调用者、工具和工作区前缀授权；限制请求次数、输入/输出字节、扫描字节和运行时长；内置只读单文件搜索 |
-| 会话与调度 | 本地历史、按 Run 提交；同一会话一个待提交 Run，独立会话可并发；TUI 支持 1 或 2 个运行名额 |
+| Go SDK | `Start`、`Steer`、`Observe`、`Wait`、`Cancel`，支持同一轮的多个观察者、重连和可恢复的上下文压缩 |
+| 工具与预算 | 按调用者、工具和工作区授权。支持只读搜索、编程工具、单次与批量审批、会话内授权和执行预算 |
+| 会话与调度 | 本地历史按轮提交，同一会话串行，独立会话按 `parallel` 并发，超额时排队 |
 | 本地恢复 | 原 RunID、检查点、可信终态和工具回执；受原截止时间、绑定和结果保留期约束。模型在途不能安全重发时明确失败，工具效果不明时保留不明结局 |
 | 适配器与传输 | Anthropic Messages / 兼容网关；mTLS 远程工具。本地运行器、文件环境和持久化目前面向 Darwin/Linux |
 
@@ -42,15 +42,32 @@ go run ./examples/recovery
 
 ## 使用真实模型的 TUI
 
-配置 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN` 后运行：
+配置 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN` 后运行。
 
 ```sh
-go run ./cmd/superagent -model <模型ID>
+go run ./cmd/superagent -model "$ANTHROPIC_MODEL"
+# 仅在可信项目中启用编程模式，命令会以本机账户权限执行
+go run ./cmd/superagent -model "$ANTHROPIC_MODEL" -coding -workspace .
 # 或安装当前检出的源码到 GOBIN（默认 GOPATH/bin）
 go install ./cmd/superagent
 ```
 
-真实模型需要网络和供应商凭据。兼容网关可设 `ANTHROPIC_BASE_URL`。`Ctrl+N` 新建对话，`Ctrl+S` 打开历史，`-parallel 2` 允许两条会话同时运行；文件搜索需显式传 `-workspace <目录>`。详见 [TUI](docs/humanized/tui.md)。
+将 `ANTHROPIC_MODEL` 设为模型 ID，兼容网关可设 `ANTHROPIC_BASE_URL`。
+[用户配置文件](docs/humanized/configuration.md)只需写要改的项，如 `context_tokens: 500000`。输入 `/config` 查看生效值，或执行 `superagent -coding -show-config` 检查配置。
+单独传 `-workspace` 只启用单文件搜索。
+增加 `-coding` 后可浏览和修改文件，用 `@` 补全工作区路径，用 `!go test ./...` 提交本机命令。
+**命令没有沙箱，审批默认选中“是”。** 核对操作后按 `Enter` 允许，按 `Esc` 拒绝。
+用 `Shift+Tab` 在手动审批、自动接受编辑和只读计划模式之间切换。
+仅在可信项目中，输入 `/bypass` 回车，再按 `Y` 让当前会话免审批。按 `Shift+Tab` 恢复手动审批。
+也可在 `-coding -workspace .` 后加 `--dangerously-skip-permissions` 直接以 [Bypass 模式](docs/humanized/tui.md#bypass-免审批) 启动。
+单条测试命令审批时，可按 `Tab` 勾选本轮内置 Git 状态与差异检查各一次，再按 `2` 允许本会话重复运行完全相同的测试命令。
+`!` 这一轮不调用远程模型，但命令和结果会进入会话历史，后续对话可能将它们发给所选模型。
+
+空输入框按 `?` 查看快捷键，输入 `/` 打开命令菜单，`/resume` 恢复历史会话。
+运行时按 `Enter` 排到下一轮，按 `Ctrl+Enter` 补充本轮要求。
+`Ctrl+R` 搜索并回填输入，`Ctrl+O` 查看工具详情，`/output` 查看已保存的命令输出。
+空输入框连按两次 `Ctrl+D` 退出。
+详见 [终端操作与预算](docs/humanized/tui.md)。
 
 默认回传同一工具轮的签名思考块。仅对支持省略这些块的网关使用 `-discard-thinking`；恢复在途 Run 需要原模型、端点和适配模式。[协议兼容性](docs/specs/anthropic-compatibility.md)
 

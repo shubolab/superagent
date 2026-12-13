@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	sdk "github.com/shubolab/superagent"
@@ -10,8 +11,48 @@ import (
 
 type historyReply struct {
 	session *sdk.Session
-	lines   []string
+	first   uint64
+	blocks  []block
 	err     error
+}
+
+type olderReply struct {
+	historyReply
+	scrollBy int
+}
+
+func readPage(ctx context.Context, session *sdk.Session, last uint64) historyReply {
+	const pageSize = 8
+	first := max(last, pageSize) - pageSize + 1
+	page := historyReply{session: session, first: first}
+	for version := first; version <= last; version++ {
+		turn, err := session.ReadTurn(ctx, version)
+		if err != nil {
+			return historyReply{err: err}
+		}
+		page.blocks = append(page.blocks, turnBlocks(turn.Messages, turn.Outcome, turn.Stop)...)
+	}
+	return page
+}
+
+func (a *app) loadOlder(index int, session *sdk.Session, last uint64, scrollBy int) {
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
+	defer cancel()
+	a.post(target{index: index}, olderReply{readPage(ctx, session, last), scrollBy})
+}
+
+func (v *view) prepend(reply olderReply) {
+	v.loadingOlder, v.olderFailed = false, reply.err != nil
+	if reply.err != nil {
+		return
+	}
+	// Maintain the reading position if the user is still browsing older messages.
+	if v.scroll.pinned && v.wrappedWidth > 0 {
+		added := len(appendRows(nil, reply.blocks, v.wrappedWidth, v.details)) + 1
+		v.scroll.top = max(0, v.scroll.top+added-reply.scrollBy)
+	}
+	v.history = slices.Concat(reply.blocks, v.history)
+	v.firstVersion, v.wrappedWidth = reply.first, 0
 }
 
 type pendingReply struct {
@@ -37,18 +78,13 @@ func (a *app) loadSession(index int, id sdk.SessionID) {
 		a.post(target, historyReply{err: err})
 		return
 	}
-	snapshot, err := session.Snapshot(ctx)
+	version, err := session.Version(ctx)
 	if err != nil {
 		a.post(target, historyReply{err: err})
 		return
 	}
-	lines := messageLines(snapshot.Messages)
-	if snapshot.Version != 0 {
-		if turn, err := session.ReadTurn(ctx, snapshot.Version); err == nil {
-			lines = withRunOutcome(lines, turn.Outcome, nil)
-		}
-	}
-	if !a.post(target, historyReply{session: session, lines: lines}) {
+	history := readPage(ctx, session, version)
+	if !a.post(target, history) || history.err != nil {
 		return
 	}
 	p, err := session.InspectPending(ctx)
@@ -70,7 +106,7 @@ func (a *app) showPending(index int, v *view, reply pendingReply) {
 	if reply.cleared || (reply.err == nil && p.State == sdk.RecoveryIdle) {
 		v.status = "空闲"
 		if reply.cleared {
-			v.draft.replace(p.Draft)
+			v.restoreInput(p.Draft)
 		}
 		return
 	}
@@ -145,6 +181,7 @@ func (a *app) resumeUpdate(target target, v *view, update sdk.StartUpdate) {
 func (a *app) shutdown() {
 	a.exiting = true
 	for _, v := range a.views {
+		v.unsent = len(v.queue) > 0 || v.sendOnLoad != ""
 		if v.op != nil && v.op.startCancel != nil {
 			v.op.startCancel()
 		}

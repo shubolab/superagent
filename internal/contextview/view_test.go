@@ -1,6 +1,7 @@
 package contextview
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/shubolab/superagent/internal/contract"
@@ -35,5 +36,44 @@ func TestProtectedToolBlockAndPendingSource(t *testing.T) {
 	again, _ := repo.Register(blocks[0])
 	if ref != again {
 		t.Fatalf("unstable refs %q and %q", ref, again)
+	}
+}
+
+func TestSnapshotRestoresShortenedBlocksAndPreviousReferences(t *testing.T) {
+	blocks := Blocks([]contract.Message{
+		{Assistant: &contract.AssistantMessage{Text: "previous"}},
+		{Assistant: &contract.AssistantMessage{ToolCalls: []contract.ModelToolCall{{CallID: "pair"}}}},
+		{Tool: &contract.ToolMessage{Result: contract.ToolResult{CallID: "pair", Completion: &contract.ToolCompletion{Content: strings.Repeat("x", 100)}}}},
+		{Assistant: &contract.AssistantMessage{Text: "candidate"}},
+		{User: &contract.UserMessage{Text: "protected"}},
+	}, nil)
+	store := NewStore(4096)
+	first, _ := store.Register(blocks[0])
+	store.Publish([]contract.ContextSourceRef{first})
+	second, raw := store.Register(blocks[1])
+	candidate, _ := store.Register(blocks[2])
+	snapshot := store.Snapshot(View{Shortened: map[int]contract.ContextSourceRef{1: second}})
+	restored, view, ok := snapshot.Restore(blocks, 4096)
+	if !ok || view.Shortened[1] != second || len(view.Hidden) != 0 || len(view.Shortened) != 1 {
+		t.Fatalf("recovered view: %+v", view)
+	}
+	for ref, want := range map[contract.ContextSourceRef]string{first: "previous", second: raw} {
+		page, err := restored.ReadSource(t.Context(), ref, 0, 4096)
+		if err != nil || !page.EOF || string(page.Content) != want {
+			t.Fatalf("source %s: %+v, %v", ref, page, err)
+		}
+	}
+	if _, err := restored.ReadSource(t.Context(), candidate, 0, 4096); err != contract.ErrContextSourceUnavailable {
+		t.Fatalf("unpublished source became available: %v", err)
+	}
+	if ref, _ := restored.Register(blocks[1]); ref != second {
+		t.Fatal("shortened block lost its stable handle")
+	}
+	for start, ref := range map[int]contract.ContextSourceRef{2: candidate, 3: first, 4: candidate} {
+		snapshot.Sources[start] = SourceBinding{Ref: ref}
+		if _, _, ok := snapshot.Restore(blocks, 4096); ok {
+			t.Fatalf("accepted invalid reference at %d", start)
+		}
+		delete(snapshot.Sources, start)
 	}
 }

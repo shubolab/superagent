@@ -28,7 +28,13 @@ type wireBlock struct {
 }
 
 type wireRequest struct {
-	Messages []struct {
+	Model        string `json:"model"`
+	OutputConfig *struct {
+		Effort string `json:"effort"`
+	} `json:"output_config"`
+	System    string `json:"system"`
+	MaxTokens uint64 `json:"max_tokens"`
+	Messages  []struct {
 		Role    string      `json:"role"`
 		Content []wireBlock `json:"content"`
 	} `json:"messages"`
