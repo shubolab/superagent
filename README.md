@@ -4,6 +4,14 @@ SuperAgent 是可嵌入 Go 程序的 Agent 执行底座，附带独立 TUI。SDK
 
 项目开发中，公开 API 和存储格式尚未稳定。
 
+## 在 iTerm2 中查看 Mac 配置
+
+在编程模式下询问本机配置和 macOS 版本。SuperAgent 把 `sw_vers` 和 `sysctl` 放在同一个审批框里，确认一次后依次显示两条命令的输出，再汇总结果。
+
+![SuperAgent 在 iTerm2 中演示命令审批、工具输出和 Mac 配置汇总](docs/humanized/assets/superagent-iterm2.gif)
+
+本机实录，已缩短等待时间。[查看结果原图](docs/humanized/assets/superagent-iterm2.png) · [运行 TUI](#使用真实模型的-tui)
+
 ## 十分钟运行三个示例
 
 需要 **[Go 1.27](https://go.dev/doc/install)、Darwin/macOS 或 Linux**；仓库用 Go 1.27.4 验证，可选用 `mise install` 安装。首次构建会按 `go.mod` 下载依赖。
