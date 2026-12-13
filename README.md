@@ -2,6 +2,35 @@
 
 SuperAgent 是可嵌入 Go 程序的 Agent 执行底座，附带独立 TUI。SDK 和 TUI 共用进程内运行器，支持流式回复、授权工具调用、预算控制和本地进程重启恢复。
 
+## 一键安装 TUI
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/shubolab/superagent/main/scripts/install.sh)
+```
+
+支持 macOS 和 Linux 的 arm64、amd64。用 Bash 或 Zsh 执行，安装到 `~/.local/bin/superagent`，无需 `sudo`。
+[安装脚本](scripts/install.sh)优先下载发布包并校验 SHA-256。没有发布包时自动从源码构建，缺少 Go 时会临时下载工具链。
+若终端找不到 `superagent`，运行 `export PATH="$HOME/.local/bin:$PATH"`。
+
+已安装 Go 1.27+ 也可以直接安装到 `GOBIN`（默认 `$GOPATH/bin`）。
+
+```bash
+go install github.com/shubolab/superagent/cmd/superagent@latest
+```
+
+[配置模型](#使用真实模型的-tui)后，在可信项目中运行 `superagent -coding -workspace .`。
+
+## 用 Go SDK 二次开发
+
+在已有 `go.mod` 的项目中添加依赖（Go 1.27+）。
+
+```bash
+go get github.com/shubolab/superagent@latest
+```
+
+在代码中用 `import "github.com/shubolab/superagent"` 引入 SDK。
+[接入指南](docs/humanized/go-sdk.md) · [流式对话示例](examples/streaming/main.go) · [独立项目示例](tests/consumer/host_test.go)
+
 项目开发中，公开 API 和存储格式尚未稳定。
 
 ## 在 iTerm2 中查看 Mac 配置
@@ -50,17 +79,15 @@ go run ./examples/recovery
 
 ## 使用真实模型的 TUI
 
-配置 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN` 后运行。
+将 `ANTHROPIC_MODEL` 设为模型 ID，配置 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN`。兼容网关可设 `ANTHROPIC_BASE_URL`。
 
 ```sh
-go run ./cmd/superagent -model "$ANTHROPIC_MODEL"
+superagent
 # 仅在可信项目中启用编程模式，命令会以本机账户权限执行
-go run ./cmd/superagent -model "$ANTHROPIC_MODEL" -coding -workspace .
-# 或安装当前检出的源码到 GOBIN（默认 GOPATH/bin）
-go install ./cmd/superagent
+superagent -coding -workspace .
 ```
 
-将 `ANTHROPIC_MODEL` 设为模型 ID，兼容网关可设 `ANTHROPIC_BASE_URL`。
+从仓库源码开发时，用 `go run ./cmd/superagent` 直接运行，或用 `go install ./cmd/superagent` 安装当前检出版本。
 [用户配置文件](docs/humanized/configuration.md)只需写要改的项，如 `context_tokens: 500000`。输入 `/config` 查看生效值，或执行 `superagent -coding -show-config` 检查配置。
 单独传 `-workspace` 只启用单文件搜索。
 增加 `-coding` 后可浏览和修改文件，用 `@` 补全工作区路径，用 `!go test ./...` 提交本机命令。

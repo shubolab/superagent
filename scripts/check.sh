@@ -27,6 +27,7 @@ fi
 if [[ "$check" == all || "$check" == test ]]; then
   go test -count=1 -timeout=10m ./...
   ./scripts/check-consumer.sh test
+  ./scripts/test-install.sh
 fi
 if [[ "$check" == all || "$check" == race ]]; then
   CGO_ENABLED=1 go test -race -count=1 -timeout=10m ./...
